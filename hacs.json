@@ -1,0 +1,5 @@
+{
+  "name": "NetApp ONTAP Card",
+  "render_readme": true,
+  "filename": "netapp-ontap-card.js"
+}
