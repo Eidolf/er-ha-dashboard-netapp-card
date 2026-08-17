@@ -17,7 +17,7 @@ export class NetAppOntapCardEditor extends LitElement {
 
   private _valueChanged(ev: CustomEvent | Event): void {
     if (!this._config || !this.hass) return;
-    const target = (ev.target as any);
+    const target = ev.target as any;
     const configValue = target.configValue;
     if (!configValue) return;
 
@@ -48,7 +48,7 @@ export class NetAppOntapCardEditor extends LitElement {
         <!-- Section 1: General & Mode Selection -->
         <div class="editor-section">
           <div class="section-title">⚙️ ${localize("editor.general", "", "", lang)}</div>
-          
+
           <div class="form-row">
             <label>${localize("editor.title", "", "", lang)}</label>
             <input
@@ -177,7 +177,7 @@ export class NetAppOntapCardEditor extends LitElement {
           </div>
         </div>
 
-        <!-- Section 3: 3D Visualization & Telemetry Streams -->
+        <!-- Section 3: 3D Visualization Options -->
         <div class="editor-section">
           <div class="section-title">✨ ${localize("editor.rendering_3d", "", "", lang)}</div>
 
@@ -185,9 +185,26 @@ export class NetAppOntapCardEditor extends LitElement {
             <label>${localize("editor.camera_preset", "", "", lang)}</label>
             <select .value=${this._config.camera_preset || "isometric"} .configValue=${"camera_preset"} @change=${this._valueChanged}>
               <option value="isometric">Isometric 3D</option>
-              <option value="front">Direct Front View</option>
-              <option value="top">Top Down View</option>
+              <option value="front">Front View (Disks & Status)</option>
+              <option value="rear">Rear View (NICs & Ports)</option>
+              <option value="top">Top View</option>
             </select>
+          </div>
+
+          <div class="form-row">
+            <label>Rack Frame Visibility & Brightness</label>
+            <div class="range-row">
+              <input
+                type="range"
+                min="0.5"
+                max="2.5"
+                step="0.1"
+                .value=${this._config.rack_brightness ?? 1.3}
+                .configValue=${"rack_brightness"}
+                @input=${this._valueChanged}
+              />
+              <span class="range-val">${this._config.rack_brightness ?? 1.3}x</span>
+            </div>
           </div>
 
           <div class="form-row">
@@ -204,54 +221,6 @@ export class NetAppOntapCardEditor extends LitElement {
               />
               <span class="range-val">${this._config.animation_speed ?? 1.0}x</span>
             </div>
-          </div>
-
-          <div class="form-row">
-            <label>${localize("editor.particle_density", "", "", lang)}</label>
-            <div class="range-row">
-              <input
-                type="range"
-                min="0.2"
-                max="2.0"
-                step="0.1"
-                .value=${this._config.particle_density ?? 1.0}
-                .configValue=${"particle_density"}
-                @input=${this._valueChanged}
-              />
-              <span class="range-val">${this._config.particle_density ?? 1.0}x</span>
-            </div>
-          </div>
-
-          <div class="checkbox-grid">
-            <label class="checkbox-item">
-              <input
-                type="checkbox"
-                .checked=${this._config.enable_particles !== false}
-                .configValue=${"enable_particles"}
-                @change=${this._valueChanged}
-              />
-              ${localize("editor.enable_particles", "", "", lang)}
-            </label>
-
-            <label class="checkbox-item">
-              <input
-                type="checkbox"
-                .checked=${this._config.enable_glow !== false}
-                .configValue=${"enable_glow"}
-                @change=${this._valueChanged}
-              />
-              ${localize("editor.enable_glow", "", "", lang)}
-            </label>
-
-            <label class="checkbox-item">
-              <input
-                type="checkbox"
-                .checked=${this._config.enable_heat_overlay !== false}
-                .configValue=${"enable_heat_overlay"}
-                @change=${this._valueChanged}
-              />
-              ${localize("editor.enable_heat_overlay", "", "", lang)}
-            </label>
           </div>
         </div>
       </div>

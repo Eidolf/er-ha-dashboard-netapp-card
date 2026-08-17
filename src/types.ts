@@ -41,14 +41,10 @@ export interface NetAppOntapCardConfig extends LovelaceCardConfig {
   show_alerts?: boolean;
   
   // 3D Engine configuration
-  camera_preset?: "default" | "isometric" | "front" | "top";
+  camera_preset?: "default" | "isometric" | "front" | "rear" | "top";
   animation_speed?: number; // 0.1 to 3.0 multiplier
-  particle_density?: number; // 0.1 to 2.0 multiplier
-  particle_stream_type?: "mixed" | "all" | "iops_only";
-  enable_glow?: boolean;
-  enable_heat_overlay?: boolean;
-  enable_particles?: boolean;
-  theme_mode?: "auto" | "dark" | "light" | "enterprise_blue" | "cyber_matrix";
+  rack_brightness?: number; // 0.2 to 2.0
+  theme_mode?: "auto" | "dark" | "light" | "enterprise_blue";
   
   // Manual entity overrides if auto-discovery is partial
   entities?: {
@@ -62,18 +58,35 @@ export interface NetAppOntapCardConfig extends LovelaceCardConfig {
   };
 }
 
+export interface NetAppPort {
+  uuid: string;
+  name: string;
+  type: "ethernet" | "fc";
+  state: "up" | "down" | "degraded";
+  speed_gbps?: number;
+  node_name?: string;
+  mac_address?: string;
+  mtu?: number;
+  broadcast_domain?: string;
+  rx_bps?: number;
+  tx_bps?: number;
+  entity_id?: string;
+}
+
 export interface NetAppNode {
   uuid: string;
   name: string;
   model: string;
   serial_number?: string;
   version?: string;
+  firmware_version?: string;
   state: "healthy" | "degraded" | "error" | "unknown";
   uptime_seconds?: number;
   cpu_percent?: number;
   memory_used_percent?: number;
   temperature_c?: number;
   health_entity_id?: string;
+  entity_id?: string;
   alerts?: string[];
   ports?: NetAppPort[];
 }
@@ -82,22 +95,23 @@ export interface NetAppAggregate {
   uuid: string;
   name: string;
   state: string;
-  size_total_bytes?: number;
-  size_used_bytes?: number;
-  size_available_bytes?: number;
+  size_total_bytes: number;
+  size_used_bytes: number;
+  size_available_bytes: number;
   used_percent: number;
   raid_type?: string;
   disk_count?: number;
   node_name?: string;
+  entity_id?: string;
 }
 
 export interface NetAppVolume {
   uuid: string;
   name: string;
   state: string;
-  size_total_bytes?: number;
-  size_used_bytes?: number;
-  size_available_bytes?: number;
+  size_total_bytes: number;
+  size_used_bytes: number;
+  size_available_bytes: number;
   used_percent: number;
   aggregate_name?: string;
   svm_name?: string;
@@ -106,27 +120,35 @@ export interface NetAppVolume {
   iops?: number;
   latency_ms?: number;
   throughput_bps?: number;
+  entity_id?: string;
 }
 
 export interface NetAppDisk {
   name: string;
   uid: string;
-  shelf?: string;
-  bay?: number;
-  state: "present" | "broken" | "spare" | "unknown";
-  type?: "SSD" | "HDD" | "NVMe";
+  shelf_id: number;
+  bay: number;
+  state: "present" | "spare" | "broken" | "unknown";
+  type: "SSD" | "HDD" | "NVMe" | "SAS";
+  form_factor: '2.5"' | '3.5"';
+  model?: string;
+  vendor?: string;
+  serial_number?: string;
+  firmware_version?: string;
   capacity_gb?: number;
+  node_name?: string;
+  entity_id?: string;
 }
 
-export interface NetAppPort {
-  uuid: string;
+export interface NetAppShelf {
+  id: number;
   name: string;
-  type: "ethernet" | "fc";
-  state: "up" | "down" | "degraded";
-  speed_gbps?: number;
-  node_name?: string;
-  rx_bps?: number;
-  tx_bps?: number;
+  model: string; // e.g. DS460C (4U 3.5"), DS224C (2U 2.5"), DS212C (2U 3.5")
+  height_u: number; // 2U or 4U
+  form_factor: '2.5"' | '3.5"';
+  disk_count: number;
+  disks: NetAppDisk[];
+  is_internal?: boolean;
 }
 
 export interface NetAppClusterDiscovery {
@@ -135,10 +157,13 @@ export interface NetAppClusterDiscovery {
   version: string;
   healthy: boolean;
   health_entity_id?: string;
+  topology_entity_id?: string;
+  disk_overview_entity_id?: string;
   nodes: NetAppNode[];
   aggregates: NetAppAggregate[];
   volumes: NetAppVolume[];
   disks: NetAppDisk[];
+  shelves: NetAppShelf[];
   ports: NetAppPort[];
   cifs_shares_count: number;
   svms_count: number;
@@ -161,10 +186,15 @@ export interface NetAppClusterDiscovery {
   read_throughput_bps: number;
   write_throughput_bps: number;
   
-  nfs_throughput_bps: number;
-  smb_throughput_bps: number;
-  san_throughput_bps: number;
-  snapmirror_throughput_bps: number;
-  
   alerts: string[];
+}
+
+export interface ModalOverlayData {
+  title: string;
+  subtitle?: string;
+  type: "node" | "disk" | "port" | "aggregate" | "volume" | "cluster";
+  status: string;
+  statusClass: "healthy" | "warning" | "critical";
+  attributes: { label: string; value: string | number }[];
+  entity_id?: string;
 }
