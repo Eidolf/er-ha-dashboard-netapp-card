@@ -245,11 +245,11 @@ export const cardStyles = css`
     width: 100%;
     height: 100%;
     display: block;
-    cursor: grab;
+    cursor: pointer;
   }
 
-  .viewport-canvas:active {
-    cursor: grabbing;
+  .viewport-canvas.is-dragging {
+    cursor: grabbing !important;
   }
 
   /* Viewport Controls Overlay */

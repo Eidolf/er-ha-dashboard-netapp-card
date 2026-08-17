@@ -82,25 +82,24 @@ export class SceneManager {
   }
 
   private applyCameraPreset(preset: string) {
+    this.camera.position.set(0, 0.4, 9.0);
+    this.targetRotationX = 0;
+
     switch (preset) {
       case "front":
-        this.camera.position.set(0, 0, 9.2);
         this.targetRotationY = 0;
         this.targetRotationX = 0;
         break;
       case "rear":
-        this.camera.position.set(0, 0, -9.2);
         this.targetRotationY = Math.PI;
         this.targetRotationX = 0;
         break;
       case "top":
-        this.camera.position.set(0, 9.5, 3.5);
         this.targetRotationY = 0;
-        this.targetRotationX = 0.9;
+        this.targetRotationX = 0.85;
         break;
       case "isometric":
       default:
-        this.camera.position.set(0, 0.4, 9.0);
         this.targetRotationY = 0.35;
         this.targetRotationX = 0.12;
         break;
@@ -113,13 +112,22 @@ export class SceneManager {
     let startY = 0;
     let clickStartX = 0;
     let clickStartY = 0;
+    let dragTimeout: any = null;
+
+    const canvas = this.renderer.domElement;
 
     const onPointerDown = (e: PointerEvent) => {
-      this.isInteracting = true;
       startX = e.clientX;
       startY = e.clientY;
       clickStartX = e.clientX;
       clickStartY = e.clientY;
+
+      // Only switch cursor to grabbing if held down for dragging
+      dragTimeout = setTimeout(() => {
+        canvas.classList.add("is-dragging");
+      }, 120);
+
+      this.isInteracting = true;
     };
 
     const onPointerMove = (e: PointerEvent) => {
@@ -133,6 +141,8 @@ export class SceneManager {
     };
 
     const onPointerUp = (e: PointerEvent) => {
+      if (dragTimeout) clearTimeout(dragTimeout);
+      canvas.classList.remove("is-dragging");
       this.isInteracting = false;
       const moveDist = Math.hypot(e.clientX - clickStartX, e.clientY - clickStartY);
       // If minimal drag, treat as click event for object picking
@@ -141,7 +151,7 @@ export class SceneManager {
       }
     };
 
-    this.renderer.domElement.addEventListener("pointerdown", onPointerDown);
+    canvas.addEventListener("pointerdown", onPointerDown);
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp);
   }
@@ -178,6 +188,7 @@ export class SceneManager {
     const speed = this.config.animation_speed || 1.0;
 
     if (this.rackModel) {
+      // Smoothly rotate the rack model towards target rotation
       this.rackModel.group.rotation.y += (this.targetRotationY - this.rackModel.group.rotation.y) * 0.08;
       this.rackModel.group.rotation.x += (this.targetRotationX - this.rackModel.group.rotation.x) * 0.08;
       this.rackModel.update(time, speed);

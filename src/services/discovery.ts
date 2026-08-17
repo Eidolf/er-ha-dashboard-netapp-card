@@ -55,7 +55,7 @@ export class DiscoveryService {
         nodes.push({
           uuid: n.uuid || `node_${idx + 1}`,
           name: n.name || `Node-${idx + 1}`,
-          model: n.model || "AFF A400",
+          model: n.model || "FAS8300",
           serial_number: n.serial_number || `SN-ONTAP-${1000 + idx}`,
           version: nodeVer,
           firmware_version: n.firmware_version || nodeVer,
@@ -91,7 +91,7 @@ export class DiscoveryService {
         nodes.push({
           uuid: nh.entity_id,
           name,
-          model: "ONTAP Node",
+          model: "FAS8300",
           version,
           firmware_version: version,
           state: nh.state === "off" ? "healthy" : "degraded",
@@ -112,7 +112,7 @@ export class DiscoveryService {
       );
     }
 
-    // 3. Discover Aggregates (Fix accurate space parsing)
+    // 3. Discover Aggregates (Accurate space parsing)
     const aggregates: NetAppAggregate[] = [];
     const rawAggrs = topoAttr.aggregates || [];
     if (Array.isArray(rawAggrs) && rawAggrs.length > 0) {
@@ -136,9 +136,7 @@ export class DiscoveryService {
           }
         }
 
-        // If total size was in GB or raw bytes
         if (total > 0 && total < 100000) {
-          // It was reported in GB
           total = total * 1024 * 1024 * 1024;
           used = used * 1024 * 1024 * 1024;
         }
@@ -202,8 +200,8 @@ export class DiscoveryService {
 
     if (aggregates.length === 0) {
       aggregates.push(
-        { uuid: "aggr1", name: "aggr1_sas", state: "online", size_total_bytes: 43980465111040, size_used_bytes: 26388279066624, size_available_bytes: 17592186044416, used_percent: 60, raid_type: "raid_dp", disk_count: 24, node_name: nodes[0]?.name },
-        { uuid: "aggr2", name: "aggr2_sas", state: "online", size_total_bytes: 43980465111040, size_used_bytes: 21990232555520, size_available_bytes: 21990232555520, used_percent: 50, raid_type: "raid_dp", disk_count: 24, node_name: nodes[1]?.name }
+        { uuid: "aggr1", name: "aggr1_fsas", state: "online", size_total_bytes: 43980465111040, size_used_bytes: 26388279066624, size_available_bytes: 17592186044416, used_percent: 60, raid_type: "raid_dp", disk_count: 24, node_name: nodes[0]?.name },
+        { uuid: "aggr2", name: "aggr2_sas", state: "online", size_total_bytes: 21990232555520, size_used_bytes: 10995116277760, size_available_bytes: 10995116277760, used_percent: 50, raid_type: "raid_dp", disk_count: 24, node_name: nodes[1]?.name }
       );
     }
 
@@ -243,23 +241,18 @@ export class DiscoveryService {
       );
     }
 
-    // 5. Discover Disks & Shelves dynamically (Handling 48 HDDs, 24-bay 2U/4U shelves)
+    // 5. Discover Disks & Shelves: FSAS (3.5" internal with controller) and SAS (2.5" expansion shelf)
     const disks: NetAppDisk[] = [];
     const rawDisks = topoAttr.disks || [];
 
-    // Find disk overview sensor if present
     const diskOverviewSensor = allEntities.find((e) => e.entity_id.includes("disks_total") || e.entity_id.includes("disk_overview"));
     const diskOverviewAttr = diskOverviewSensor?.attributes || {};
     const detailedDisks = diskOverviewAttr.disks || rawDisks;
 
     if (Array.isArray(detailedDisks) && detailedDisks.length > 0) {
       detailedDisks.forEach((d: any, idx: number) => {
-        const rawType = (d.type || d.class || "HDD").toUpperCase();
-        let diskType: "SSD" | "HDD" | "NVMe" | "SAS" = "HDD";
-        if (rawType.includes("SSD")) diskType = "SSD";
-        else if (rawType.includes("NVME")) diskType = "NVMe";
-        else if (rawType.includes("SAS")) diskType = "SAS";
-
+        const rawType = (d.type || d.class || "").toUpperCase();
+        
         // Parse shelf and bay from disk name e.g. "0.12", "1.0", "0a.14"
         let shelfId = 0;
         let bayId = idx % 24;
@@ -273,16 +266,29 @@ export class DiscoveryService {
           shelfId = Math.floor(idx / 24);
         }
 
-        const isForm35 = diskType === "HDD" || (d.rpm && d.rpm > 0);
+        // Differentiation: FSAS (Fast-SAS / NL-SAS / 3.5" HDD) vs SAS (2.5" Small Form Factor)
+        let is35Inch = false;
+        let diskType: "SSD" | "HDD" | "NVMe" | "SAS" = "HDD";
+
+        if (rawType.includes("FSAS") || rawType.includes("NL-SAS") || rawType.includes("BSAS") || shelfId === 0) {
+          // Shelf 0: 3.5" FSAS large-capacity drives integrated with controller chassis
+          is35Inch = true;
+          diskType = "HDD";
+        } else if (rawType.includes("SAS") || shelfId > 0) {
+          // Shelf 1+: 2.5" High-RPM SAS drives in separate 2U expansion shelf
+          is35Inch = false;
+          diskType = "SAS";
+        }
+
         disks.push({
-          name: d.name || `0.${idx}`,
+          name: d.name || `${shelfId}.${bayId}`,
           uid: d.serial_number || d.uid || `SN-DISK-${idx}`,
           shelf_id: shelfId,
           bay: bayId,
           state: (d.state || "present").toLowerCase() === "spare" ? "spare" : (d.state || "present").toLowerCase() === "broken" ? "broken" : "present",
           type: diskType,
-          form_factor: isForm35 ? '3.5"' : '2.5"',
-          model: d.model || (diskType === "HDD" ? "X357_HVIPC10TA07" : "X371_S163A960ATE"),
+          form_factor: is35Inch ? '3.5"' : '2.5"',
+          model: d.model || (is35Inch ? "X357_HVIPC10TA07 (FSAS)" : "X425_HCOBE12TA07 (SAS)"),
           vendor: d.vendor || "NETAPP",
           serial_number: d.serial_number,
           firmware_version: d.firmware_version || "NA04",
@@ -291,7 +297,6 @@ export class DiscoveryService {
       });
     }
 
-    // If total disks reported was 48, generate full 48 HDD array across 2 shelves
     const totalDisksReported = diskOverviewSensor ? parseInt(diskOverviewSensor.state, 10) : disks.length;
     const targetCount = totalDisksReported > 0 ? totalDisksReported : (disks.length > 0 ? disks.length : 48);
 
@@ -300,15 +305,17 @@ export class DiscoveryService {
       for (let i = startIndex; i < targetCount; i++) {
         const shelfId = Math.floor(i / 24);
         const bayId = i % 24;
+        const isInternalShelf = shelfId === 0;
+        
         disks.push({
           name: `${shelfId}.${bayId}`,
-          uid: `SN-DISK-HDD-${2000 + i}`,
+          uid: `SN-DISK-${2000 + i}`,
           shelf_id: shelfId,
           bay: bayId,
           state: i === 23 || i === 47 ? "spare" : "present",
-          type: "HDD",
-          form_factor: '3.5"',
-          model: "X357_HVIPC10TA07",
+          type: isInternalShelf ? "HDD" : "SAS",
+          form_factor: isInternalShelf ? '3.5"' : '2.5"',
+          model: isInternalShelf ? "X357_HVIPC10TA07 (FSAS)" : "X425_HCOBE12TA07 (SAS)",
           vendor: "NETAPP",
           serial_number: `NAHD-${88000 + i}`,
           firmware_version: "NA04",
@@ -317,7 +324,7 @@ export class DiscoveryService {
       }
     }
 
-    // Group disks into Physical Shelves (e.g. Shelf 0 = Internal/Primary 4U/2U, Shelf 1 = Expansion DS460C or DS224C)
+    // Shelves configuration: Shelf 0 = Internal 4U (FSAS 3.5" + Controllers), Shelf 1 = Expansion 2U (SAS 2.5")
     const shelfMap = new Map<number, NetAppDisk[]>();
     disks.forEach((d) => {
       const list = shelfMap.get(d.shelf_id) || [];
@@ -327,42 +334,58 @@ export class DiscoveryService {
 
     const shelves: NetAppShelf[] = [];
     shelfMap.forEach((shelfDisks, sId) => {
-      const is35 = shelfDisks.some((d) => d.form_factor === '3.5"');
+      const isInternal = sId === 0;
+      const is35 = isInternal || shelfDisks.some((d) => d.form_factor === '3.5"');
       const heightU = is35 ? 4 : 2;
-      const modelName = sId === 0 ? (is35 ? "DS460C" : "DS224C") : (is35 ? "DS460C (Expansion)" : "DS224C (Expansion)");
+      const modelName = isInternal ? "DS460C (4U Primary with Controllers)" : "DS224C (2U SAS Expansion Shelf)";
+
       shelves.push({
         id: sId,
-        name: `Shelf ${sId}`,
+        name: isInternal ? "Chassis 0 (FSAS Primary)" : `Shelf ${sId} (SAS Expansion)`,
         model: modelName,
         height_u: heightU,
         form_factor: is35 ? '3.5"' : '2.5"',
         disk_count: shelfDisks.length,
         disks: shelfDisks.sort((a, b) => a.bay - b.bay),
-        is_internal: sId === 0,
+        is_internal: isInternal,
       });
     });
 
     // 6. Discover Ethernet & FC Ports
     const ports: NetAppPort[] = [];
-    const ethPortEntities = allEntities.filter((e) => e.entity_id.includes("ethernet_port") || e.entity_id.includes("fc_port"));
-    ethPortEntities.forEach((pe) => {
+    const portEntities = allEntities.filter((e) => {
+      const id = e.entity_id.toLowerCase();
+      const fn = (e.attributes.friendly_name || "").toLowerCase();
+      return (
+        id.includes("ethernet_port") ||
+        id.includes("fc_port") ||
+        id.includes("netapp_port") ||
+        id.includes("_e0") ||
+        fn.includes("ethernet port") ||
+        fn.includes("fc port") ||
+        fn.includes("network port")
+      );
+    });
+
+    portEntities.forEach((pe) => {
       const attr = pe.attributes || {};
-      const isFc = pe.entity_id.includes("fc_port");
-      const name = pe.attributes.friendly_name?.replace(/NetApp (Ethernet|FC) Port | State/gi, "").trim() || "e0a";
+      const isFc = pe.entity_id.includes("fc_port") || (attr.type && attr.type.toLowerCase().includes("fc"));
+      const name = pe.attributes.friendly_name?.replace(/NetApp (Ethernet|FC|Network) Port | State/gi, "").trim() || "e0a";
       ports.push({
         uuid: pe.entity_id,
         name,
         type: isFc ? "fc" : "ethernet",
-        state: pe.state === "up" || pe.state === "online" ? "up" : "down",
-        speed_gbps: parseInt(attr.speed, 10) || (isFc ? 32 : 10),
-        node_name: attr.node,
+        state: pe.state === "up" || pe.state === "online" || pe.state === "connected" ? "up" : "down",
+        speed_gbps: parseInt(attr.speed, 10) || (isFc ? 32 : (name.startsWith("e0M") ? 1 : 25)),
+        node_name: attr.node || (name.includes("-02") || name.includes("B") ? nodes[1]?.name : nodes[0]?.name),
         mac_address: attr.mac_address,
-        mtu: attr.mtu || 1500,
+        mtu: attr.mtu || 9000,
         broadcast_domain: attr.broadcast_domain,
         entity_id: pe.entity_id,
       });
     });
 
+    // Default Port Configuration (All 10/25GbE iSCSI/NAS Ports + FC Ports)
     if (ports.length === 0) {
       ["e0a", "e0b", "e0c", "e0d", "e0M", "0a", "0b"].forEach((pName, i) => {
         ports.push({
@@ -370,10 +393,10 @@ export class DiscoveryService {
           name: pName,
           type: pName.startsWith("e") ? "ethernet" : "fc",
           state: i === 4 ? "degraded" : "up",
-          speed_gbps: pName === "e0M" ? 1 : pName.startsWith("e") ? 25 : 32,
+          speed_gbps: pName === "e0M" ? 1 : (pName.startsWith("e") ? 25 : 32),
           node_name: i % 2 === 0 ? nodes[0]?.name : nodes[1]?.name,
           mac_address: `00:A0:98:${(10 + i).toString(16)}:4F:2A`,
-          mtu: 9000,
+          mtu: pName.startsWith("e0") && pName !== "e0M" ? 9000 : 1500,
         });
       });
     }

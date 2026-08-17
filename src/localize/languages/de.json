@@ -28,7 +28,7 @@
   },
   "views": {
     "switch_2d": "2D Rack Ansicht",
-    "switch_3d": "3D Digitaler Zwilling",
+    "switch_3d": "3D Rackansicht",
     "physical": "Physische Ansicht",
     "logical": "Logische Topologie",
     "no_cluster_found": "Kein NetApp ONTAP Cluster gefunden. Bitte Integration prüfen."
