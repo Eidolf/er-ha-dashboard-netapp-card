@@ -110,4 +110,4 @@ show_topology: true
 ---
 
 ## 📄 License
-MIT © Andreas Eidolf
+MIT
