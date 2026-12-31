@@ -17,19 +17,27 @@ export class NetAppOntapCardEditor extends LitElement {
 
   private _valueChanged(ev: CustomEvent | Event): void {
     if (!this._config || !this.hass) return;
-    const target = (ev.target as any);
+    const target = ev.target as (HTMLInputElement | HTMLSelectElement) & { configValue?: string };
     const configValue = target.configValue;
     if (!configValue) return;
 
-    let val = target.type === "checkbox" ? target.checked : target.value;
+    let val: string | boolean | number = target instanceof HTMLInputElement && target.type === "checkbox" ? target.checked : target.value;
     if (target.type === "range" || target.type === "number") {
-      val = parseFloat(val);
+      val = parseFloat(target.value);
     }
 
-    this._config = {
-      ...this._config,
-      [configValue]: val,
-    };
+    if (configValue.startsWith("entities.")) {
+      const entityKey = configValue.slice("entities.".length);
+      this._config = {
+        ...this._config,
+        entities: { ...this._config.entities, [entityKey]: val },
+      };
+    } else {
+      this._config = {
+        ...this._config,
+        [configValue]: val,
+      };
+    }
 
     const event = new CustomEvent("config-changed", {
       detail: { config: this._config },
@@ -37,6 +45,18 @@ export class NetAppOntapCardEditor extends LitElement {
       composed: true,
     });
     this.dispatchEvent(event);
+  }
+
+  /** Optional settings are removed from the config when cleared so that automatic behaviour applies. */
+  private _optionalChanged(key: "rack_units" | "internal_shelf", raw: string, numeric: boolean): void {
+    if (!this._config || !this.hass) return;
+    const value = raw.trim();
+    const next: Record<string, unknown> = { ...this._config };
+    const parsed = numeric ? Number.parseInt(value, 10) : value;
+    if (value === "" || (numeric && !Number.isFinite(parsed))) delete next[key];
+    else next[key] = parsed;
+    this._config = next as unknown as NetAppOntapCardConfig;
+    this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: this._config }, bubbles: true, composed: true }));
   }
 
   protected render(): TemplateResult {
@@ -63,7 +83,7 @@ export class NetAppOntapCardEditor extends LitElement {
           <div class="form-row">
             <label>${localize("editor.mode", "", "", lang)}</label>
             <select .value=${this._config.mode || "3d"} .configValue=${"mode"} @change=${this._valueChanged}>
-              <option value="3d">3D WebGL Digital Twin</option>
+              <option value="3d">3D WebGL Overview</option>
               <option value="2d">2D SVG Rack View</option>
             </select>
           </div>
@@ -88,6 +108,36 @@ export class NetAppOntapCardEditor extends LitElement {
               @input=${this._valueChanged}
               placeholder="e.g. sensor.netapp_ (optional)"
             />
+          </div>
+
+          <div class="form-row">
+            <label>${localize("editor.topology_sensor", "", "", lang)}</label>
+            <input type="text" .value=${this._config.entities?.topology_sensor || ""} .configValue=${"entities.topology_sensor"} @input=${this._valueChanged} />
+          </div>
+
+          <div class="form-row">
+            <label>${localize("editor.cluster_health", "", "", lang)}</label>
+            <input type="text" .value=${this._config.entities?.cluster_health || ""} .configValue=${"entities.cluster_health"} @input=${this._valueChanged} />
+          </div>
+
+          <div class="form-row">
+            <label>${localize("editor.disk_overview", "", "", lang)}</label>
+            <input type="text" .value=${this._config.entities?.disk_overview || ""} .configValue=${"entities.disk_overview"} @input=${this._valueChanged} />
+          </div>
+
+          <div class="form-row">
+            <label>${localize("editor.performance_iops", "", "", lang)}</label>
+            <input type="text" .value=${this._config.entities?.performance_iops || ""} .configValue=${"entities.performance_iops"} @input=${this._valueChanged} />
+          </div>
+
+          <div class="form-row">
+            <label>${localize("editor.performance_latency", "", "", lang)}</label>
+            <input type="text" .value=${this._config.entities?.performance_latency || ""} .configValue=${"entities.performance_latency"} @input=${this._valueChanged} />
+          </div>
+
+          <div class="form-row">
+            <label>${localize("editor.performance_throughput", "", "", lang)}</label>
+            <input type="text" .value=${this._config.entities?.performance_throughput || ""} .configValue=${"entities.performance_throughput"} @input=${this._valueChanged} />
           </div>
         </div>
 
@@ -190,69 +240,36 @@ export class NetAppOntapCardEditor extends LitElement {
             </select>
           </div>
 
-          <div class="form-row">
-            <label>${localize("editor.animation_speed", "", "", lang)}</label>
-            <div class="range-row">
-              <input
-                type="range"
-                min="0.2"
-                max="2.5"
-                step="0.1"
-                .value=${this._config.animation_speed ?? 1.0}
-                .configValue=${"animation_speed"}
-                @input=${this._valueChanged}
-              />
-              <span class="range-val">${this._config.animation_speed ?? 1.0}x</span>
-            </div>
-          </div>
+        </div>
+
+        <div class="editor-section">
+          <div class="section-title">🗄️ ${localize("editor.hardware", "", "", lang)}</div>
 
           <div class="form-row">
-            <label>${localize("editor.particle_density", "", "", lang)}</label>
-            <div class="range-row">
-              <input
-                type="range"
-                min="0.2"
-                max="2.0"
-                step="0.1"
-                .value=${this._config.particle_density ?? 1.0}
-                .configValue=${"particle_density"}
-                @input=${this._valueChanged}
-              />
-              <span class="range-val">${this._config.particle_density ?? 1.0}x</span>
-            </div>
+            <label>${localize("editor.rack_units", "", "", lang)}</label>
+            <input
+              type="number"
+              min="4"
+              max="60"
+              step="1"
+              .value=${this._config.rack_units === undefined ? "" : String(this._config.rack_units)}
+              @change=${(ev: Event) => this._optionalChanged("rack_units", (ev.target as HTMLInputElement).value, true)}
+            />
+            <span class="form-hint">${localize("editor.rack_units_hint", "", "", lang)}</span>
           </div>
 
-          <div class="checkbox-grid">
-            <label class="checkbox-item">
-              <input
-                type="checkbox"
-                .checked=${this._config.enable_particles !== false}
-                .configValue=${"enable_particles"}
-                @change=${this._valueChanged}
-              />
-              ${localize("editor.enable_particles", "", "", lang)}
-            </label>
-
-            <label class="checkbox-item">
-              <input
-                type="checkbox"
-                .checked=${this._config.enable_glow !== false}
-                .configValue=${"enable_glow"}
-                @change=${this._valueChanged}
-              />
-              ${localize("editor.enable_glow", "", "", lang)}
-            </label>
-
-            <label class="checkbox-item">
-              <input
-                type="checkbox"
-                .checked=${this._config.enable_heat_overlay !== false}
-                .configValue=${"enable_heat_overlay"}
-                @change=${this._valueChanged}
-              />
-              ${localize("editor.enable_heat_overlay", "", "", lang)}
-            </label>
+          <div class="form-row">
+            <label>${localize("editor.internal_shelf", "", "", lang)}</label>
+            <input
+              type="text"
+              .value=${this._config.internal_shelf || ""}
+              placeholder="1.0"
+              @change=${(ev: Event) => this._optionalChanged("internal_shelf", (ev.target as HTMLInputElement).value, false)}
+            />
+            <span class="form-hint">${localize("editor.internal_shelf_hint", "", "", lang)}</span>
           </div>
+
+          <span class="form-hint">${localize("editor.yaml_hint", "", "", lang)}</span>
         </div>
       </div>
     `;

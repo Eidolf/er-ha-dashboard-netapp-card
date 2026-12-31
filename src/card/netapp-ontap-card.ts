@@ -1,25 +1,52 @@
-import { LitElement, html, TemplateResult, PropertyValues } from "lit";
+import { LitElement, html, nothing, TemplateResult, PropertyValues } from "lit";
 import { property, state } from "lit/decorators.js";
 import { unsafeHTML } from "lit/directives/unsafe-html.js";
-import { HomeAssistant, NetAppOntapCardConfig, NetAppClusterDiscovery, CardViewMode, TopologyViewMode } from "../types";
-import { DEFAULT_CONFIG, CARD_VERSION, TELEMETRY_COLORS } from "../constants";
+import { HomeAssistant, NetAppOntapCardConfig, NetAppClusterDiscovery, CardViewMode } from "../types";
+import { DEFAULT_CONFIG } from "../constants";
 import { DiscoveryService } from "../services/discovery";
 import { TelemetryEngine } from "../services/telemetry-engine";
-import { SvgChassisRenderer } from "../renderers/2d/svg-chassis-renderer";
-import { SceneManager } from "../renderers/3d/scene-manager";
-import { localize } from "../localize/localize";
+import { buildInventory, HardwareInventory, InventoryEnclosure } from "../hardware/inventory";
+import { layoutRack, RackLayout } from "../hardware/rack-layout";
+import { renderEnclosureSvg, renderRackSvg } from "../renderers/2d/svg-hardware-renderer";
+import { SceneData, SceneManager } from "../renderers/3d/scene-manager";
+import { PickInfo } from "../renderers/3d/enclosure-model";
+import { localize, localizeParams } from "../localize/localize";
+import {
+  enclosureName,
+  enclosureNotes,
+  enclosureSubtitle,
+  HardwareFace,
+  HardwareSelection,
+  PanelContext,
+  renderDetailPanel,
+  renderLegend,
+  renderOverviewPanel,
+  selectionTitle,
+} from "./hardware-panel";
 import { cardStyles } from "./styles";
+
+const COMPACT_WIDTH_PX = 520;
 
 export class NetAppOntapCard extends LitElement {
   @property({ attribute: false }) public hass!: HomeAssistant;
   @state() private _config!: NetAppOntapCardConfig;
-  @state() private _discovery: NetAppClusterDiscovery | null = null;
   @state() private _viewMode: CardViewMode = "3d";
-  @state() private _topologyMode: TopologyViewMode = "physical";
   @state() private _isTopologyExpanded = false;
+  @state() private _webglUnavailable = false;
+  /** Level 1 (rack overview) when null; level 2 (hardware detail) otherwise. */
+  @state() private _selection: HardwareSelection | null = null;
+  @state() private _face: HardwareFace = "front";
+  /** Narrow card (for example a single dashboard column): the 2D rack omits its callout column. */
+  @state() private _compact = false;
 
+  private _discovery: NetAppClusterDiscovery | null = null;
+  private _inventory: HardwareInventory | null = null;
+  private _rack: RackLayout | null = null;
   private sceneManager: SceneManager | null = null;
+  private sceneContainer: HTMLElement | null = null;
   private resizeObserver: ResizeObserver | null = null;
+  private hostResizeObserver: ResizeObserver | null = null;
+  private sceneSetupFrameId: number | null = null;
 
   static styles = cardStyles;
 
@@ -49,79 +76,204 @@ export class NetAppOntapCard extends LitElement {
       throw new Error("Invalid configuration");
     }
     this._config = { ...DEFAULT_CONFIG, ...config };
-    this._viewMode = this._config.mode || "3d";
+    this._viewMode = this._webglUnavailable ? "2d" : this._config.mode || "3d";
   }
 
   public getCardSize(): number {
-    return 6;
+    return 12;
+  }
+
+  private get language(): string {
+    return this.hass?.language || "en";
+  }
+
+  private t(key: string, params?: Record<string, string | number>): string {
+    return localizeParams(`hardware.${key}`, this.language, params);
+  }
+
+  protected willUpdate(changedProperties: PropertyValues): void {
+    super.willUpdate(changedProperties);
+    if ((changedProperties.has("hass") || changedProperties.has("_config")) && this._config) {
+      this._discovery = this.hass ? DiscoveryService.discover(this.hass, this._config) : null;
+      this._inventory = this._discovery ? buildInventory(this._discovery, this._config) : null;
+      this._rack = this._inventory ? layoutRack(this._inventory.enclosures, this._config) : null;
+      this.validateSelection();
+    }
+  }
+
+  /** Drops selections whose hardware disappeared from the reported inventory. */
+  private validateSelection(): void {
+    const selection = this._selection;
+    if (!selection) return;
+    const enclosure = this._inventory?.enclosures.find((candidate) => candidate.id === selection.enclosureId);
+    if (!enclosure) {
+      this._selection = null;
+      this._face = "front";
+      return;
+    }
+    const bayMissing = selection.bay !== undefined && !enclosure.bays.some((bay) => bay.bay === selection.bay);
+    const portMissing = selection.moduleId?.startsWith("port:") && !this._discovery?.ports.some((port) => `port:${port.uuid}` === selection.moduleId);
+    if (bayMissing || portMissing) this._selection = { enclosureId: enclosure.id };
   }
 
   protected updated(changedProperties: PropertyValues): void {
     super.updated(changedProperties);
-
-    if (changedProperties.has("hass") && this.hass) {
-      const disc = DiscoveryService.discover(this.hass, this._config);
-      if (disc) {
-        this._discovery = disc;
-        if (this.sceneManager && this._viewMode === "3d") {
-          this.sceneManager.updateData(disc);
-        }
-      }
+    const container = this.shadowRoot?.querySelector<HTMLElement>("#three-viewport") ?? null;
+    if (this._viewMode !== "3d" || !container || !this._inventory) {
+      this.teardownScene();
+      return;
     }
-
-    if (changedProperties.has("_viewMode") || changedProperties.has("_config")) {
-      this.setup3DScene();
+    if (!this.sceneManager || this.sceneContainer !== container) {
+      if (this.sceneSetupFrameId !== null && this.sceneContainer === container) return;
+      this.setupScene(container);
+      return;
     }
-  }
-
-  protected firstUpdated(): void {
-    this.setup3DScene();
-    this.setupResizeObserver();
+    if (changedProperties.has("hass") || changedProperties.has("_config")) {
+      this.sceneManager.update(this.sceneData());
+    }
+    if (changedProperties.has("_selection") || changedProperties.has("_face")) {
+      this.sceneManager.focus(this._selection, this._face, true);
+    }
   }
 
   public disconnectedCallback(): void {
     super.disconnectedCallback();
-    if (this.sceneManager) {
-      this.sceneManager.destroy();
-      this.sceneManager = null;
-    }
-    if (this.resizeObserver) {
-      this.resizeObserver.disconnect();
-      this.resizeObserver = null;
-    }
+    this.hostResizeObserver?.disconnect();
+    this.hostResizeObserver = null;
+    this.teardownScene();
   }
 
-  private setupResizeObserver(): void {
-    const wrapper = this.shadowRoot?.querySelector(".viewport-wrapper") as HTMLElement;
-    if (wrapper && window.ResizeObserver) {
-      this.resizeObserver = new ResizeObserver(() => {
-        if (this.sceneManager && this._viewMode === "3d") {
-          this.sceneManager.resize();
-        }
+  public connectedCallback(): void {
+    super.connectedCallback();
+    if (window.ResizeObserver && !this.hostResizeObserver) {
+      this.hostResizeObserver = new ResizeObserver((entries) => {
+        const width = entries[0]?.contentRect.width ?? 0;
+        if (width > 0) this._compact = width < COMPACT_WIDTH_PX;
       });
-      this.resizeObserver.observe(wrapper);
+      this.hostResizeObserver.observe(this);
+    }
+    if (this.hasUpdated) this.requestUpdate();
+  }
+
+  private sceneData(): SceneData {
+    return {
+      inventory: this._inventory!,
+      layout: this._rack!,
+      ports: this._config.show_network !== false ? this._discovery?.ports ?? [] : [],
+      showHealth: this._config.show_health !== false,
+      texts: {
+        noDiskLocations: this.t("no_disk_locations"),
+        bayLayoutUnknown: this.t("bay_layout_unknown"),
+        rearUnverified: this.t("rear_unverified"),
+      },
+    };
+  }
+
+  private setupScene(container: HTMLElement): void {
+    this.teardownScene();
+    this.sceneContainer = container;
+    // Defer one frame so the container has its final size.
+    this.sceneSetupFrameId = requestAnimationFrame(() => {
+      this.sceneSetupFrameId = null;
+      if (!this.isConnected || this._viewMode !== "3d" || !this._inventory || !container.isConnected) return;
+      const manager = new SceneManager(container);
+      try {
+        manager.init(this.sceneData(), {
+          cameraPreset: this._config.camera_preset,
+          onSelect: (pick) => this.handlePick(pick),
+          ariaLabel: `${this.t("rack")}: ${this.t("hint_3d")}`,
+        });
+        this.sceneManager = manager;
+        this._webglUnavailable = false;
+        if (this._selection) manager.focus(this._selection, this._face, false);
+        if (window.ResizeObserver) {
+          this.resizeObserver = new ResizeObserver(() => this.sceneManager?.resize());
+          this.resizeObserver.observe(container);
+        }
+      } catch (error) {
+        manager.destroy();
+        this.sceneContainer = null;
+        this._webglUnavailable = true;
+        this._viewMode = "2d";
+        console.error("NetApp ONTAP Card could not initialize the WebGL renderer; using the 2D hardware view.", error);
+      }
+    });
+  }
+
+  private teardownScene(): void {
+    if (this.sceneSetupFrameId !== null) {
+      cancelAnimationFrame(this.sceneSetupFrameId);
+      this.sceneSetupFrameId = null;
+    }
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+    this.sceneManager?.destroy();
+    this.sceneManager = null;
+    this.sceneContainer = null;
+  }
+
+  private select(selection: HardwareSelection | null): void {
+    const previous = this._selection;
+    if (!selection) this._face = "front";
+    else if (selection.moduleId) this._face = "rear";
+    else if (selection.bay !== undefined) this._face = "front";
+    else if (!previous || previous.enclosureId !== selection.enclosureId) this._face = "front";
+    this._selection = selection;
+  }
+
+  /**
+   * Drill-down: in the rack overview any click selects the enclosure; once an enclosure is selected,
+   * clicks on its bays or modules select the component.
+   */
+  private handlePick(pick: PickInfo | null): void {
+    if (!pick) return;
+    const current = this._selection;
+    if (!current || current.enclosureId !== pick.enclosureId) {
+      this.select({ enclosureId: pick.enclosureId });
+    } else if (pick.type === "bay" && pick.bay !== undefined) {
+      this.select({ enclosureId: pick.enclosureId, bay: pick.bay });
+    } else if (pick.type === "module" && pick.moduleId) {
+      this.select({ enclosureId: pick.enclosureId, moduleId: pick.moduleId });
+    } else {
+      this.select({ enclosureId: pick.enclosureId });
     }
   }
 
-  private setup3DScene(): void {
-    if (this._viewMode !== "3d" || !this._discovery) {
-      if (this.sceneManager) {
-        this.sceneManager.destroy();
-        this.sceneManager = null;
-      }
+  private back(): void {
+    const selection = this._selection;
+    if (!selection) return;
+    this.select(selection.bay !== undefined || selection.moduleId ? { enclosureId: selection.enclosureId } : null);
+  }
+
+  private handleSvgEvent(event: Event): void {
+    if (event instanceof KeyboardEvent && event.key !== "Enter" && event.key !== " ") return;
+    const target = event.target as Element | null;
+    const enclosureId = target?.closest("[data-enclosure-id]")?.getAttribute("data-enclosure-id");
+    if (!target || !enclosureId) return;
+    event.preventDefault();
+    if (!this._selection) {
+      this.select({ enclosureId });
       return;
     }
+    const moduleId = target.closest("[data-module]")?.getAttribute("data-module");
+    const bay = target.closest("[data-bay]")?.getAttribute("data-bay");
+    if (moduleId) this.select({ enclosureId, moduleId });
+    else if (bay !== null && bay !== undefined) this.select({ enclosureId, bay: Number(bay) });
+    else this.select({ enclosureId });
+  }
 
-    // Defer to next animation frame to ensure DOM container is attached
-    requestAnimationFrame(() => {
-      const container = this.shadowRoot?.querySelector("#three-viewport") as HTMLElement;
-      if (!container) return;
+  private handleHardwareKeydown(event: KeyboardEvent): void {
+    if (event.key === "Escape" && this._selection) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.back();
+    }
+  }
 
-      if (!this.sceneManager) {
-        this.sceneManager = new SceneManager(container);
-      }
-      this.sceneManager.init(this._config, this._discovery!);
-    });
+  private resetView(): void {
+    if (!this.sceneManager) return;
+    if (this._selection) this.sceneManager.focus(this._selection, this._face, true);
+    else this.sceneManager.resetView(true);
   }
 
   private toggleViewMode(): void {
@@ -132,12 +284,132 @@ export class NetAppOntapCard extends LitElement {
     this._isTopologyExpanded = !this._isTopologyExpanded;
   }
 
+  private panelContext(): PanelContext {
+    return {
+      lang: this.language,
+      inventory: this._inventory!,
+      rack: this._rack!,
+      ports: this._discovery?.ports ?? [],
+      selection: this._selection,
+      showHealth: this._config.show_health !== false,
+      showNetwork: this._config.show_network !== false,
+      select: (selection) => this.select(selection),
+    };
+  }
+
+  private noBaysText(enclosure: InventoryEnclosure): string {
+    return this.t(enclosure.diskMappingKnown ? "no_disk_locations" : "bay_layout_unknown");
+  }
+
+  private renderSvg(enclosure: InventoryEnclosure | undefined): string {
+    const lang = this.language;
+    const showHealth = this._config.show_health !== false;
+    if (enclosure && this._selection) {
+      return renderEnclosureSvg(enclosure, {
+        showHealth,
+        showNetwork: this._config.show_network !== false,
+        face: this._face,
+        ports: this._discovery?.ports ?? [],
+        selection: this._selection,
+        labels: {
+          title: `${enclosureName(enclosure, lang)} · ${this.t(this._face)}`,
+          notes: this._compact ? [] : enclosureNotes(enclosure, this._face, lang),
+          noBays: this.noBaysText(enclosure),
+          rearUnverified: this.t("rear_unverified"),
+        },
+      });
+    }
+    return renderRackSvg(this._inventory!.enclosures, this._rack!, {
+      showHealth,
+      selection: this._selection,
+      compact: this._compact,
+      labels: {
+        title: this.t("rack_title"),
+        layoutNote: this.t(`layout_${this._rack!.mode}`),
+        enclosureName: (candidate) => enclosureName(candidate, lang),
+        enclosureSub: (candidate, placement) => enclosureSubtitle(candidate, placement, lang),
+        noBays: (candidate) => this.noBaysText(candidate),
+      },
+    });
+  }
+
+  private renderHardware(): TemplateResult {
+    const ctx = this.panelContext();
+    const selection = this._selection;
+    const enclosure = selection ? this._inventory!.enclosures.find((candidate) => candidate.id === selection.enclosureId) : undefined;
+    const component = selection && (selection.bay !== undefined || selection.moduleId !== undefined);
+    const is3d = this._viewMode === "3d";
+    const rack = this._rack!;
+    return html`
+      <section class="hardware-section" @keydown=${this.handleHardwareKeydown}>
+        <div class="viewport-toolbar">
+          <nav class="breadcrumb" aria-label=${this.t("rack")}>
+            ${selection
+              ? html`<button class="crumb" @click=${() => this.select(null)}>${this.t("rack")}</button>`
+              : html`<span class="crumb current">${this.t("rack")}</span>`}
+            ${enclosure
+              ? html`
+                  <span class="crumb-sep">›</span>
+                  ${component
+                    ? html`<button class="crumb" @click=${() => this.select({ enclosureId: enclosure.id })}>${enclosureName(enclosure, this.language)}</button>
+                        <span class="crumb-sep">›</span>
+                        <span class="crumb current">${selectionTitle(ctx, enclosure)}</span>`
+                    : html`<span class="crumb current">${enclosureName(enclosure, this.language)}</span>`}
+                `
+              : nothing}
+          </nav>
+          <div class="toolbar-actions">
+            ${selection
+              ? html`
+                  <div class="segmented" role="group">
+                    ${(["front", "rear"] as HardwareFace[]).map((face) => html`
+                      <button class=${this._face === face ? "active" : ""} aria-pressed=${this._face === face} @click=${() => {
+                        if (this._face !== face && component) this.select({ enclosureId: selection.enclosureId });
+                        this._face = face;
+                      }}>
+                        ${this.t(face)}
+                      </button>
+                    `)}
+                  </div>
+                  <button class="tool-btn" @click=${this.back}>‹ ${this.t("back")}</button>
+                `
+              : nothing}
+            ${is3d ? html`<button class="tool-btn" @click=${this.resetView}>${this.t("reset_view")}</button>` : nothing}
+          </div>
+        </div>
+
+        <div class="viewport-wrapper ${is3d ? "mode-3d" : "mode-2d"}">
+          ${is3d
+            ? html`<div id="three-viewport" class="three-host"></div>`
+            : html`<div class="svg-viewport ${selection ? "detail" : "overview"}" @click=${this.handleSvgEvent} @keydown=${this.handleSvgEvent}>
+                ${unsafeHTML(this.renderSvg(enclosure))}
+              </div>`}
+          <div class="viewport-caption">
+            ${rack.mode !== "configured"
+              ? html`<span class="layout-badge ${rack.mode}" title=${this.t(`layout_${rack.mode}`)}>${this.t(`layout_${rack.mode}`)}</span>`
+              : html`<span class="layout-badge configured">${this.t("layout_configured")}</span>`}
+            <span class="viewport-hint">${is3d ? this.t("hint_3d") : this.t("hint_2d")}</span>
+          </div>
+          ${this._webglUnavailable && !is3d
+            ? html`<div class="viewport-overlay">${localize("views.webgl_unavailable", "", "", this.language)}</div>`
+            : nothing}
+        </div>
+
+        ${(is3d || this._compact) && enclosure
+          ? enclosureNotes(enclosure, this._face, this.language).map((note) => html`<div class="panel-note">${note}</div>`)
+          : nothing}
+        ${renderLegend(this.language, this._config.show_health !== false)}
+        ${selection ? renderDetailPanel(ctx) : renderOverviewPanel(ctx)}
+      </section>
+    `;
+  }
+
   protected render(): TemplateResult {
     if (!this._config) return html``;
-    const lang = this.hass?.language || "en";
-    const discovery = this._discovery || DiscoveryService.discover(this.hass, this._config);
+    const lang = this.language;
+    const discovery = this._discovery;
 
-    if (!discovery) {
+    if (!discovery || !this._inventory || !this._rack) {
       return html`
         <ha-card>
           <div class="card-container" style="padding: 24px; text-align: center; color: #94a3b8;">
@@ -153,7 +425,6 @@ export class NetAppOntapCard extends LitElement {
     return html`
       <ha-card>
         <div class="card-container">
-          <!-- 1. Card Header -->
           ${this._config.show_header !== false
             ? html`
                 <div class="header">
@@ -161,17 +432,21 @@ export class NetAppOntapCard extends LitElement {
                     <div class="netapp-logo-badge">N</div>
                     <div class="cluster-meta">
                       <h2 class="cluster-title">${title}</h2>
-                      <span class="cluster-sub">${discovery.version} • ${discovery.nodes.length} Nodes</span>
+                      <span class="cluster-sub">${discovery.version || "ONTAP version unknown"} • ${discovery.nodes.length} ${localize("common.nodes", "", "", lang)}</span>
                     </div>
                   </div>
 
                   <div class="header-controls">
-                    <div class="health-pill ${isHealthy ? "healthy" : "critical"}">
+                    <div class="health-pill ${isHealthy === true ? "healthy" : isHealthy === false ? "critical" : "unknown"}">
                       <span class="pulse-dot"></span>
-                      ${isHealthy ? localize("common.healthy", "", "", lang) : localize("common.critical", "", "", lang)}
+                      ${isHealthy === true
+                        ? localize("common.healthy", "", "", lang)
+                        : isHealthy === false
+                          ? localize("common.critical", "", "", lang)
+                          : localize("common.unknown", "", "", lang)}
                     </div>
 
-                    <button class="mode-switch-btn" @click=${this.toggleViewMode}>
+                    <button class="mode-switch-btn" aria-label=${this._viewMode === "3d" ? "Switch to 2D view" : "Switch to 3D view"} @click=${this.toggleViewMode}>
                       ${this._viewMode === "3d" ? "📐 " + localize("views.switch_2d", "", "", lang) : "🧊 " + localize("views.switch_3d", "", "", lang)}
                     </button>
                   </div>
@@ -179,7 +454,6 @@ export class NetAppOntapCard extends LitElement {
               `
             : ""}
 
-          <!-- 2. Performance KPI Dashboard Grid -->
           ${this._config.show_performance !== false
             ? html`
                 <div class="metrics-grid">
@@ -194,10 +468,10 @@ export class NetAppOntapCard extends LitElement {
 
                   <div class="metric-card">
                     <span class="metric-label">${localize("common.latency", "", "", lang)}</span>
-                    <span class="metric-value">${discovery.avg_latency_ms} ms</span>
+                    <span class="metric-value">${discovery.avg_latency_ms === null ? "—" : `${discovery.avg_latency_ms} ms`}</span>
                     <div class="metric-sub">
-                      <span>R: ${discovery.read_latency_ms}ms</span>
-                      <span>W: ${discovery.write_latency_ms}ms</span>
+                      <span>R: ${discovery.read_latency_ms === null ? "—" : `${discovery.read_latency_ms}ms`}</span>
+                      <span>W: ${discovery.write_latency_ms === null ? "—" : `${discovery.write_latency_ms}ms`}</span>
                     </div>
                   </div>
 
@@ -210,19 +484,22 @@ export class NetAppOntapCard extends LitElement {
                     </div>
                   </div>
 
-                  <div class="metric-card">
-                    <span class="metric-label">${localize("common.capacity", "", "", lang)}</span>
-                    <span class="metric-value">${discovery.overall_used_percent}%</span>
-                    <div class="metric-sub">
-                      <span>${TelemetryEngine.formatBytes(discovery.used_capacity_bytes)}</span>
-                      <span>/ ${TelemetryEngine.formatBytes(discovery.total_capacity_bytes)}</span>
-                    </div>
-                  </div>
+                  ${this._config.show_capacity !== false
+                    ? html`
+                        <div class="metric-card">
+                          <span class="metric-label">${localize("common.capacity", "", "", lang)}</span>
+                          <span class="metric-value">${discovery.overall_used_percent === null ? "—" : `${discovery.overall_used_percent}%`}</span>
+                          <div class="metric-sub">
+                            <span>${TelemetryEngine.formatBytes(discovery.used_capacity_bytes)}</span>
+                            <span>/ ${TelemetryEngine.formatBytes(discovery.total_capacity_bytes)}</span>
+                          </div>
+                        </div>
+                      `
+                    : ""}
                 </div>
               `
             : ""}
 
-          <!-- 3. Active EMS Alerts Banner -->
           ${this._config.show_alerts !== false && discovery.alerts.length > 0
             ? html`
                 <div class="alert-banner">
@@ -232,84 +509,43 @@ export class NetAppOntapCard extends LitElement {
               `
             : ""}
 
-          <!-- 4. Interactive Dual Viewport (3D WebGL Digital Twin or 2D SVG Rack) -->
-          <div class="viewport-wrapper">
-            ${this._viewMode === "3d"
-              ? html`
-                  <div id="three-viewport" class="viewport-canvas"></div>
-                  <!-- Telemetry Stream Legend -->
-                  <div class="telemetry-legend">
-                    <div class="legend-item">
-                      <span class="legend-dot" style="background: ${TELEMETRY_COLORS.read}; box-shadow: 0 0 6px ${TELEMETRY_COLORS.read};"></span>
-                      <span>Read IOPS</span>
-                    </div>
-                    <div class="legend-item">
-                      <span class="legend-dot" style="background: ${TELEMETRY_COLORS.write}; box-shadow: 0 0 6px ${TELEMETRY_COLORS.write};"></span>
-                      <span>Write IOPS</span>
-                    </div>
-                    <div class="legend-item">
-                      <span class="legend-dot" style="background: ${TELEMETRY_COLORS.nfs}; box-shadow: 0 0 6px ${TELEMETRY_COLORS.nfs};"></span>
-                      <span>NFS Streams</span>
-                    </div>
-                    <div class="legend-item">
-                      <span class="legend-dot" style="background: ${TELEMETRY_COLORS.smb}; box-shadow: 0 0 6px ${TELEMETRY_COLORS.smb};"></span>
-                      <span>SMB Streams</span>
-                    </div>
-                  </div>
-                  <div class="viewport-overlay">
-                    <span>🎮 Drag to Rotate • 3D Digital Twin</span>
-                  </div>
-                `
-              : html`
-                  <div style="width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;">
-                    ${unsafeHTML(SvgChassisRenderer.render(discovery, this._config.show_network !== false, this._config.show_health !== false))}
-                  </div>
-                `}
-          </div>
+          ${this.renderHardware()}
 
-          <!-- 5. Logical Topology Section Drawer -->
           ${this._config.show_topology !== false
             ? html`
                 <div class="topology-section">
-                  <div class="topology-title" style="cursor: pointer; display: flex; justify-content: space-between;" @click=${this.toggleTopology}>
+                  <button class="topology-title" aria-expanded=${this._isTopologyExpanded} @click=${this.toggleTopology}>
                     <span>🗂️ ${localize("views.logical", "", "", lang)}</span>
                     <span>${this._isTopologyExpanded ? "▲" : "▼"}</span>
-                  </div>
+                  </button>
 
                   ${this._isTopologyExpanded
                     ? html`
                         <div style="margin-top: 10px; display: flex; flex-direction: column; gap: 6px;">
-                          <!-- Cluster Root -->
                           <div style="font-weight: 700; color: #38bdf8;">🌐 Cluster: ${discovery.cluster_name}</div>
-                          
-                          <!-- Nodes -->
                           ${discovery.nodes.map(
                             (node) => html`
                               <div class="tree-node">
                                 <span>🖥️ Node: ${node.name} (${node.model})</span>
-                                <span style="color: ${node.state === "healthy" ? "#10b981" : "#ef4444"}; font-weight: 600;">${node.state.toUpperCase()}</span>
+                                <span style="color: ${node.state === "healthy" ? "#10b981" : node.state === "degraded" ? "#f59e0b" : node.state === "unknown" ? "var(--secondary-text-color, #94a3b8)" : "#ef4444"}; font-weight: 600;">${node.state.toUpperCase()}</span>
                               </div>
-                            `
+                            `,
                           )}
-
-                          <!-- Aggregates -->
                           ${discovery.aggregates.map(
                             (aggr) => html`
                               <div class="tree-node">
                                 <span>🗄️ Aggregate: ${aggr.name} (${aggr.raid_type})</span>
-                                <span>${aggr.used_percent}% used (${TelemetryEngine.formatBytes(aggr.size_total_bytes || 0)})</span>
+                                <span>${aggr.used_percent === null ? "—" : `${aggr.used_percent}%`} used (${TelemetryEngine.formatBytes(aggr.size_total_bytes)})</span>
                               </div>
-                            `
+                            `,
                           )}
-
-                          <!-- Volumes -->
                           ${discovery.volumes.map(
                             (vol) => html`
                               <div class="tree-node" style="margin-left: 24px;">
-                                <span>📦 Volume: ${vol.name} (${vol.svm_name || "svm"})</span>
-                                <span>${vol.used_percent}% used | ${vol.iops || 0} IOPS</span>
+                                <span>📦 Volume: ${vol.name} (SVM ${vol.svm_name ?? "—"})</span>
+                                <span>${vol.used_percent === null ? "—" : `${vol.used_percent}%`} used | ${TelemetryEngine.formatMetric(vol.iops)} IOPS</span>
                               </div>
-                            `
+                            `,
                           )}
                         </div>
                       `
