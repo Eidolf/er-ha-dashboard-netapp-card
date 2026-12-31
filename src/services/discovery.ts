@@ -428,7 +428,9 @@ export class DiscoveryService {
     };
     const topologyEntity = config.entities?.topology_sensor
       ? hass.states[config.entities.topology_sensor]
-      : entities.find(isTopology) ?? entities.find(hasInventory);
+      : entities.find(isTopology) ??
+        entities.find((entity) => hasInventory(entity) && asArray(asRecord(entity.attributes).nodes).length > 0) ??
+        entities.find(hasInventory);
     const topology = asRecord(topologyEntity?.attributes);
     const clusterRecord = asRecord(topology.cluster);
 

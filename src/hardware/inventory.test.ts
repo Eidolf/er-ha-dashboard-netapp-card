@@ -91,6 +91,96 @@ describe("buildInventory", () => {
     expect(shelf.evidence.map((item) => item.code)).toContain("bays-out-of-range");
   });
 
+  it("keeps shelf records with distinct UIDs separate when names and disk locations are absent", () => {
+    const inventory = buildInventory(makeDiscovery({
+      nodes: [makeNode("a", "Unknown model")],
+      shelves: [
+        { id: "0", uid: "uid-a", model: "DS4246", state: "healthy" },
+        { id: "0", uid: "uid-b", model: "DS4246", state: "healthy" },
+      ],
+    }), config());
+    const shelves = inventory.enclosures.filter((enclosure) => enclosure.kind === "disk-shelf");
+    expect(shelves).toHaveLength(2);
+  });
+
+  it("does not overwrite qualified shelf names when UIDs differ and merges repeated UIDs", () => {
+    const inventory = buildInventory(makeDiscovery({
+      nodes: [makeNode("a", "Unknown model")],
+      shelves: [
+        { id: "0", name: "1.0", uid: "uid-a", model: "DS4246", state: "healthy" },
+        { id: "0", name: "1.0", uid: "uid-b", model: "DS4246", state: "degraded" },
+        { id: "0", name: "1.0", uid: "uid-a", model: "DS4246", state: "error" },
+      ],
+    }), config());
+    const shelves = inventory.enclosures.filter((enclosure) => enclosure.kind === "disk-shelf");
+    expect(shelves).toHaveLength(2);
+  });
+
+  it("does not complete bay occupancy when a reported occupied bay is outside the modeled range", () => {
+    const inventory = buildInventory(makeDiscovery({
+      nodes: [makeNode("a", "FAS2554")],
+      disks: [makeDisk("1.1.1", "a")],
+      shelves: [{
+        id: "1.1", model: "DS4246", state: "healthy", disk_count: 1,
+        bays: [{ id: 30, has_disk: true }],
+      }],
+    }), config());
+    const shelf = inventory.enclosures.find((enclosure) => enclosure.id === "shelf:1.1")!;
+    expect(shelf.diskMappingKnown).toBe(false);
+    expect(shelf.bays.slice(0, 3).map((bay) => bay.occupancy)).toEqual(["unknown", "occupied", "unknown"]);
+    expect(shelf.evidence.map((item) => item.code)).toContain("bays-out-of-range");
+  });
+
+  it("requires all occupied shelf bays to be mapped even when all modeled bays have reported occupancy", () => {
+    const bays = Array.from({ length: 24 }, (_, id) => ({ id, has_disk: id === 1 }));
+    const discovery = makeDiscovery({
+      shelves: [{ id: "1.1", model: "DS4246", state: "unknown", bays: [...bays, { id: 30, has_disk: true }] }],
+    });
+    const shelf = buildInventory(discovery, config()).enclosures[0];
+    expect(shelf.bays[1].occupancy).toBe("occupied");
+    expect(shelf.diskMappingKnown).toBe(false);
+
+    discovery.shelves[0].bays![24].has_disk = false;
+    expect(buildInventory(discovery, config()).enclosures[0].diskMappingKnown).toBe(true);
+  });
+
+  it("uses model guidance for a controller that has no configured internal-shelf match", () => {
+    const inventory = buildInventory(makeDiscovery({
+      nodes: [
+        makeNode("a", "FAS2554", "b"),
+        makeNode("b", "FAS2554", "a"),
+        makeNode("c", "FAS2554", "d"),
+        makeNode("d", "FAS2554", "c"),
+      ],
+      disks: [...shelfDisks("1.0", 2, "a"), ...shelfDisks("2.0", 2, "c")],
+    }), config({ internal_shelf: "1.0" }));
+    expect(inventory.enclosures.find((enclosure) => enclosure.id === "controller:a+b")?.shelfIds).toEqual(["1.0"]);
+    expect(inventory.enclosures.find((enclosure) => enclosure.id === "controller:c+d")?.shelfIds).toEqual(["2.0"]);
+  });
+
+  it("retains ambiguous internal-shelf candidates as unresolved", () => {
+    const inventory = buildInventory(makeDiscovery({
+      nodes: [makeNode("a", "FAS2554")],
+      disks: [...shelfDisks("1.0", 2, "a"), ...shelfDisks("2.0", 2, "a")],
+    }), config());
+    expect(inventory.enclosures.map((enclosure) => enclosure.id)).toEqual(["controller:a"]);
+    expect(inventory.enclosures[0].shelfIds).toEqual([]);
+    expect(inventory.unassignedInternalShelves).toEqual(["1.0", "2.0"]);
+  });
+
+  it("keeps two ambiguous model-guided candidates unresolved instead of treating either as external", () => {
+    const inventory = buildInventory(makeDiscovery({
+      nodes: [makeNode("a", "FAS2554")],
+      disks: [...shelfDisks("1.0", 2, "a"), ...shelfDisks("2.0", 2, "a")],
+      shelves: [
+        { id: "1", name: "1.0", state: "healthy" },
+        { id: "2", name: "2.0", state: "healthy" },
+      ],
+    }), config({ internal_shelf: "not-a-match" }));
+    expect(inventory.enclosures.map((enclosure) => enclosure.id)).toEqual(["controller:a"]);
+    expect(inventory.unassignedInternalShelves).toEqual(["1.0", "2.0"]);
+  });
+
   it("lists disks without a reported location separately", () => {
     const unplaced: NetAppDisk = { name: "NET-1.1", uid: "u1", state: "spare" };
     const inventory = buildInventory(makeDiscovery({ nodes: [makeNode("a", "FAS2554")], disks: [unplaced] }), config());
@@ -233,6 +323,18 @@ describe("layoutRack", () => {
     ]);
     const automatic = rack.placements.filter((placement) => placement.source === "automatic");
     automatic.forEach((placement) => expect(placement.bottomU + placement.heightU <= 10 || placement.bottomU >= 14).toBe(true));
+  });
+
+  it("rejects excessive configured positions when rack height is automatic", () => {
+    const inventory = buildInventory(discovery, config({ shelf_models: shelfModels }));
+    const rack = layoutRack(
+      inventory.enclosures,
+      config({ rack_positions: { "controller:node-01+node-02": 1000000 } }),
+    );
+    expect(rack.warnings).toEqual([
+      { code: "position-invalid", enclosureId: "controller:node-01+node-02" },
+    ]);
+    expect(rack.rackUnits).toBeLessThanOrEqual(60);
   });
 });
 

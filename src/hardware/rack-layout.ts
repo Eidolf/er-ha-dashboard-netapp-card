@@ -29,6 +29,7 @@ export interface RackLayout {
 
 export const STANDARD_RACK_SIZES = [12, 18, 24, 27, 32, 37, 42, 45, 47, 48];
 const AUTO_BOTTOM_U = 2;
+const MAX_RENDER_RACK_UNITS = 60;
 
 function overlaps(a: { bottomU: number; heightU: number }, b: { bottomU: number; heightU: number }): boolean {
   return a.bottomU < b.bottomU + b.heightU && b.bottomU < a.bottomU + a.heightU;
@@ -54,6 +55,7 @@ export function layoutRack(enclosures: InventoryEnclosure[], config: NetAppOntap
     if (bottomU === undefined) return;
     const candidate = { enclosureId: enclosure.id, bottomU, heightU: enclosure.rackUnits, source: "configured" as const };
     const outOfRange = !Number.isInteger(bottomU) || bottomU < 1 ||
+      bottomU + enclosure.rackUnits - 1 > MAX_RENDER_RACK_UNITS ||
       (configuredUnits !== null && bottomU + enclosure.rackUnits - 1 > configuredUnits);
     if (outOfRange) {
       warnings.push({ code: "position-invalid", enclosureId: enclosure.id });

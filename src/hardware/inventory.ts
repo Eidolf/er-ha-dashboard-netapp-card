@@ -186,6 +186,9 @@ function groupShelves(disks: NetAppDisk[], shelves: NetAppShelf[]): ShelfGroup[]
     if (!groups.has(id)) groups.set(id, { id, disks: [] });
     return groups.get(id)!;
   };
+  const uidGroups = new Map<string, ShelfGroup>();
+  const reusableMatch = (match: ShelfGroup, record: NetAppShelf): boolean =>
+    !record.uid || !match.record?.uid || match.record.uid === record.uid;
   disks.forEach((disk) => {
     if (disk.location) group(disk.location.shelf).disks.push(disk);
   });
@@ -195,7 +198,32 @@ function groupShelves(disks: NetAppDisk[], shelves: NetAppShelf[]): ShelfGroup[]
     const name = record.name?.includes(".") ? record.name : record.id;
     const uidMatch = record.uid && diskGroups.find((item) => item.disks.some((disk) => disk.location?.shelf_uid === record.uid));
     const candidates = name.includes(".") ? [] : diskGroups.filter((item) => shelfNumber(item.id) === name);
-    const match = uidMatch || groups.get(name) || (candidates.length === 1 ? candidates[0] : group(name));
+    let match: ShelfGroup | undefined;
+    if (record.uid) match = uidGroups.get(record.uid);
+    if (uidMatch && reusableMatch(uidMatch, record)) match = uidMatch;
+    if (!match) {
+      const namedMatch = name.includes(".") ? groups.get(name) : undefined;
+      if (namedMatch && reusableMatch(namedMatch, record)) match = namedMatch;
+    }
+    if (!match && candidates.length === 1 && reusableMatch(candidates[0], record)) match = candidates[0];
+    if (!match) {
+      const baseKey = name.includes(".") ? name : record.id;
+      if (record.uid) {
+        match = uidGroups.get(record.uid);
+        if (!match) {
+          let key = baseKey;
+          if (groups.has(key) && groups.get(key)?.record?.uid !== record.uid) {
+            key = `${baseKey}:${record.uid}`;
+            let suffix = 2;
+            while (groups.has(key)) key = `${baseKey}:${record.uid}:${suffix++}`;
+          }
+          match = group(key);
+        }
+      } else {
+        match = candidates.length === 1 ? candidates[0] : group(baseKey);
+      }
+    }
+    if (record.uid) uidGroups.set(record.uid, match);
     match.record = record;
     match.internal = record.internal ?? embeddedShelfModule(record.module_type);
   });
@@ -207,6 +235,7 @@ function buildBays(spec: HardwareSpec | null, shelf?: ShelfGroup) {
   const disks = shelf?.disks ?? [];
   const slots = new Map<number, InventoryBay>();
   const baysFromSpec = Boolean(spec?.bays.count);
+  let reportedBayOutOfRange = 0;
   const first = spec?.bays.grid?.firstBay ?? 0;
   for (let index = 0; index < (spec?.bays.count ?? 0); index += 1) {
     slots.set(first + index, { bay: first + index, occupancy: "unknown" });
@@ -217,6 +246,7 @@ function buildBays(spec: HardwareSpec | null, shelf?: ShelfGroup) {
   };
   record?.bays?.forEach(({ id, has_disk }) => {
     const slot = slotFor(id);
+    if (baysFromSpec && !slots.has(id)) reportedBayOutOfRange += 1;
     if (slot && has_disk !== undefined) slot.occupancy = has_disk ? "occupied" : "empty";
   });
   const unmappedDisks: NetAppDisk[] = [];
@@ -240,15 +270,16 @@ function buildBays(spec: HardwareSpec | null, shelf?: ShelfGroup) {
   const bays = [...slots.values()].sort((a, b) => a.bay - b.bay);
   const occupied = bays.filter((bay) => bay.occupancy === "occupied").length;
   // Only a complete, consistent count for this shelf can turn missing records into empty slots.
-  const countMatches = record?.disk_count === occupied && !unmappedDisks.length;
+  const rejectedOccupied = record?.bays?.some(({ id, has_disk }) => has_disk && !slots.has(id)) ?? false;
+  const countMatches = record?.disk_count === occupied && !unmappedDisks.length && !rejectedOccupied;
   if (countMatches) {
     bays.forEach((bay) => {
       if (bay.occupancy === "unknown") bay.occupancy = "empty";
     });
   }
-  const diskMappingKnown = countMatches || (baysFromSpec && !unmappedDisks.length &&
+  const diskMappingKnown = countMatches || (baysFromSpec && !unmappedDisks.length && !rejectedOccupied &&
     record?.disk_count === undefined && bays.every((bay) => bay.occupancy !== "unknown"));
-  return { bays, baysFromSpec, diskMappingKnown, unmappedDisks };
+  return { bays, baysFromSpec, diskMappingKnown, unmappedDisks, reportedBayOutOfRange };
 }
 
 /** Placeholder heights for unidentified enclosures. Rendered as unverified. */
@@ -271,6 +302,7 @@ export function buildInventory(discovery: NetAppClusterDiscovery, config: NetApp
   const unplacedDisks = disks.filter((disk) => !disk.location);
   const enclosures: InventoryEnclosure[] = [];
   const configuredInternal = configuredInternalShelves(config);
+  const unresolvedInternalShelves = new Set<string>();
 
   controllers.forEach(({ nodes, evidence }) => {
     const reportedModel = nodes.find((node) => node.model && node.model !== "Unknown model")?.model;
@@ -297,9 +329,16 @@ export function buildInventory(discovery: NetAppClusterDiscovery, config: NetApp
     if (!matches.length && configuredInternal.length) {
       matches = candidates.filter((shelf) => configuredInternal.includes(shelf.id));
       code = "internal-shelf-configured";
+      if (!matches.length && spec?.internalShelfNumber !== undefined) {
+        matches = candidates.filter((shelf) => shelfNumber(shelf.id) === spec.internalShelfNumber);
+        code = "internal-shelf-documented";
+      }
     } else if (!matches.length && spec?.internalShelfNumber !== undefined) {
       matches = candidates.filter((shelf) => shelfNumber(shelf.id) === spec.internalShelfNumber);
       code = "internal-shelf-documented";
+    }
+    if (matches.length > 1) {
+      matches.forEach((match) => unresolvedInternalShelves.add(match.id));
     }
     const internal = matches.length === 1 ? matches[0] : undefined;
     if (internal) {
@@ -312,6 +351,7 @@ export function buildInventory(discovery: NetAppClusterDiscovery, config: NetApp
 
     const population = buildBays(spec, internal);
     if (population.unmappedDisks.length) enclosureEvidence.push({ code: "bays-out-of-range", params: { count: population.unmappedDisks.length } });
+    if (population.reportedBayOutOfRange) enclosureEvidence.push({ code: "bays-out-of-range", params: { count: population.reportedBayOutOfRange } });
     const hardwareHealth = worstHealth([
       ...nodes.map((node) => node.state),
       ...nodes.flatMap(controllerTelemetryHealth),
@@ -338,6 +378,11 @@ export function buildInventory(discovery: NetAppClusterDiscovery, config: NetApp
   shelves.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true })).forEach((shelf) => {
     const { id: shelfId, disks: shelfDisks, record } = shelf;
     if (claimedShelves.has(shelfId)) return;
+    if (unresolvedInternalShelves.has(shelfId)) {
+      unassignedInternalShelves.push(shelfId);
+      unplacedDisks.push(...shelfDisks);
+      return;
+    }
     if (shelf.internal === true) {
       unassignedInternalShelves.push(shelfId);
       unplacedDisks.push(...shelfDisks);
@@ -360,6 +405,7 @@ export function buildInventory(discovery: NetAppClusterDiscovery, config: NetApp
 
     const population = buildBays(spec, shelf);
     if (population.unmappedDisks.length) evidence.push({ code: "bays-out-of-range", params: { count: population.unmappedDisks.length } });
+    if (population.reportedBayOutOfRange) evidence.push({ code: "bays-out-of-range", params: { count: population.reportedBayOutOfRange } });
     const hardwareHealth = record?.state ?? "unknown";
     enclosures.push({
       id: `shelf:${shelfId}`,

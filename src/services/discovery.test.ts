@@ -7,6 +7,23 @@ function hass(states: HomeAssistant["states"]): HomeAssistant {
 }
 
 describe("DiscoveryService", () => {
+  it("prefers controller inventory over an earlier disk-only fallback", () => {
+    const result = DiscoveryService.discover(hass({
+      "sensor.lab_total_physical_disks": {
+        entity_id: "sensor.lab_total_physical_disks",
+        state: "1",
+        attributes: { disks: [{ name: "1.1.0", state: "present" }] },
+      },
+      "sensor.lab_inventory": {
+        entity_id: "sensor.lab_inventory",
+        state: "online",
+        attributes: { nodes: [{ name: "node-01", model: "FAS2554" }] },
+      },
+    }), { type: "custom:netapp-ontap-card" });
+    expect(result?.nodes[0]).toMatchObject({ name: "node-01", model: "FAS2554" });
+    expect(result?.disks[0].name).toBe("1.1.0");
+  });
+
   it("does not create a cluster from unrelated Home Assistant entities", () => {
     const result = DiscoveryService.discover(hass({
       "sensor.room_temperature": {

@@ -48,9 +48,77 @@ function easeInOutCubic(t: number): number {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
 
-function sceneSignature(data: SceneData): string {
+export interface PointerClickState {
+  pointerId: number;
+  x: number;
+  y: number;
+}
+
+export interface PointerSession {
+  activePointers: Set<number>;
+  click: PointerClickState | null;
+}
+
+export function createPointerSession(): PointerSession {
+  return { activePointers: new Set<number>(), click: null };
+}
+
+export function pointerSessionDown(
+  session: PointerSession,
+  event: Pick<PointerEvent, "pointerId" | "clientX" | "clientY">,
+): void {
+  session.activePointers.add(event.pointerId);
+  if (session.activePointers.size === 1) {
+    session.click = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+  } else {
+    session.click = null;
+  }
+}
+
+export function pointerSessionUp(
+  session: PointerSession,
+  event: Pick<PointerEvent, "pointerId" | "button" | "clientX" | "clientY">,
+): boolean {
+  const click = session.click;
+  session.activePointers.delete(event.pointerId);
+  if (!click || click.pointerId !== event.pointerId) return false;
+  session.click = null;
+  return isPointerClickRelease(click, event);
+}
+
+export function pointerSessionCancel(session: PointerSession, pointerId: number): void {
+  session.activePointers.delete(pointerId);
+  if (session.click?.pointerId === pointerId) session.click = null;
+}
+
+export function pointerSessionLeave(session: PointerSession): void {
+  session.activePointers.clear();
+  session.click = null;
+}
+
+export function pointerMoveCancelsClick(
+  start: PointerClickState | null,
+  event: Pick<PointerEvent, "pointerId" | "clientX" | "clientY">,
+): boolean {
+  return !!start
+    && start.pointerId === event.pointerId
+    && Math.hypot(event.clientX - start.x, event.clientY - start.y) > CLICK_TOLERANCE_PX;
+}
+
+export function isPointerClickRelease(
+  start: PointerClickState | null,
+  event: Pick<PointerEvent, "pointerId" | "button" | "clientX" | "clientY">,
+): boolean {
+  return !!start
+    && start.pointerId === event.pointerId
+    && event.button === 0
+    && Math.hypot(event.clientX - start.x, event.clientY - start.y) <= CLICK_TOLERANCE_PX;
+}
+
+export function sceneSignature(data: SceneData): string {
   return [
     inventorySignature(data.inventory),
+    data.inventory.enclosures.map((enclosure) => `${enclosure.id}:${enclosure.diskMappingKnown}`).join(","),
     data.layout.rackUnits,
     data.layout.placements.map((placement) => `${placement.enclosureId}@${placement.bottomU}`).join(","),
     data.ports.map((port) => `${port.node_name}/${port.name}/${port.uuid}`).sort().join(","),
@@ -75,7 +143,7 @@ export class SceneManager {
   private selection: Selection | null = null;
   private face: Face = "front";
   private hovered: PickInfo | null = null;
-  private pointerDown: { x: number; y: number } | null = null;
+  private pointerSession = createPointerSession();
   /** True once the user orbits/zooms manually; automatic re-framing on resize is then skipped. */
   private userMoved = false;
   private readonly raycaster = new THREE.Raycaster();
@@ -86,6 +154,7 @@ export class SceneManager {
 
   public init(data: SceneData, options: SceneOptions = {}): void {
     this.destroy();
+    this.pointerSession = createPointerSession();
     this.options = options;
     const { width, height } = this.size();
 
@@ -213,17 +282,23 @@ export class SceneManager {
     canvas.setAttribute("aria-label", this.options.ariaLabel || "NetApp storage rack. Drag to rotate, scroll to zoom, click hardware to inspect.");
 
     canvas.addEventListener("pointerdown", (event) => {
-      this.pointerDown = { x: event.clientX, y: event.clientY };
+      pointerSessionDown(this.pointerSession, event);
+      if (canvas.setPointerCapture) canvas.setPointerCapture(event.pointerId);
     }, { signal });
     canvas.addEventListener("pointerup", (event) => {
-      const start = this.pointerDown;
-      this.pointerDown = null;
-      if (!start || event.button !== 0) return;
-      if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > CLICK_TOLERANCE_PX) return;
-      this.options.onSelect?.(this.pick(event));
+      if (pointerSessionUp(this.pointerSession, event)) this.options.onSelect?.(this.pick(event));
+      if (canvas.hasPointerCapture?.(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+    }, { signal });
+    canvas.addEventListener("pointercancel", (event) => {
+      pointerSessionCancel(this.pointerSession, event.pointerId);
+      if (canvas.hasPointerCapture?.(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
     }, { signal });
     canvas.addEventListener("pointermove", (event) => {
-      if (this.pointerDown || event.pointerType === "touch") return;
+      if (this.pointerSession.click) {
+        if (pointerMoveCancelsClick(this.pointerSession.click, event)) this.pointerSession.click = null;
+        return;
+      }
+      if (event.pointerType === "touch") return;
       const pick = this.pick(event);
       const changed = JSON.stringify(pick) !== JSON.stringify(this.hovered);
       if (!changed) return;
@@ -233,6 +308,7 @@ export class SceneManager {
       this.requestRender();
     }, { signal });
     canvas.addEventListener("pointerleave", () => {
+      pointerSessionLeave(this.pointerSession);
       if (!this.hovered) return;
       this.hovered = null;
       this.rack?.setHover(null);

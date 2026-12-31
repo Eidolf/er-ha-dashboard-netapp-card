@@ -208,7 +208,7 @@ export const cardStyles = css`
   .metric-value {
     font-size: 19px;
     font-weight: 700;
-    color: #fff;
+    color: var(--ontap-text-main);
     letter-spacing: -0.3px;
   }
 
@@ -316,7 +316,7 @@ export const cardStyles = css`
   .segmented button.active {
     background: rgba(56, 189, 248, 0.22);
     border-color: var(--ontap-accent);
-    color: #fff;
+    color: var(--ontap-text-main);
   }
 
   .viewport-wrapper {

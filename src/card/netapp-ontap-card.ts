@@ -11,6 +11,7 @@ import { renderEnclosureSvg, renderRackSvg } from "../renderers/2d/svg-hardware-
 import { SceneData, SceneManager } from "../renderers/3d/scene-manager";
 import { PickInfo } from "../renderers/3d/enclosure-model";
 import { localize, localizeParams } from "../localize/localize";
+import { focusHardwareTarget, HardwareFocusTarget } from "./hardware-focus";
 import {
   enclosureName,
   enclosureNotes,
@@ -47,6 +48,7 @@ export class NetAppOntapCard extends LitElement {
   private resizeObserver: ResizeObserver | null = null;
   private hostResizeObserver: ResizeObserver | null = null;
   private sceneSetupFrameId: number | null = null;
+  private pendingHardwareFocus: HardwareFocusTarget | null = null;
 
   static styles = cardStyles;
 
@@ -118,6 +120,13 @@ export class NetAppOntapCard extends LitElement {
 
   protected updated(changedProperties: PropertyValues): void {
     super.updated(changedProperties);
+    if (changedProperties.has("_selection") && this.pendingHardwareFocus) {
+      if (this._viewMode === "2d") {
+        const section = this.shadowRoot?.querySelector(".hardware-section");
+        if (section) focusHardwareTarget(section, this.pendingHardwareFocus);
+      }
+      this.pendingHardwareFocus = null;
+    }
     const container = this.shadowRoot?.querySelector<HTMLElement>("#three-viewport") ?? null;
     if (this._viewMode !== "3d" || !container || !this._inventory) {
       this.teardownScene();
@@ -218,6 +227,11 @@ export class NetAppOntapCard extends LitElement {
 
   private select(selection: HardwareSelection | null): void {
     const previous = this._selection;
+    this.pendingHardwareFocus = selection
+      ? { kind: "back" }
+      : previous
+        ? { kind: "enclosure", enclosureId: previous.enclosureId }
+        : null;
     if (!selection) this._face = "front";
     else if (selection.moduleId) this._face = "rear";
     else if (selection.bay !== undefined) this._face = "front";
@@ -380,7 +394,7 @@ export class NetAppOntapCard extends LitElement {
                       </button>
                     `)}
                   </div>
-                  <button class="tool-btn" @click=${this.back}>‹ ${this.t("back")}</button>
+                  <button class="tool-btn" data-hardware-back @click=${this.back}>‹ ${this.t("back")}</button>
                 `
               : nothing}
             ${is3d ? html`<button class="tool-btn" @click=${this.resetView}>${this.t("reset_view")}</button>` : nothing}

@@ -111,33 +111,33 @@ export class NetAppOntapCardEditor extends LitElement {
           </div>
 
           <div class="form-row">
-            <label>${localize("editor.topology_sensor", "", "", lang)}</label>
-            <input type="text" .value=${this._config.entities?.topology_sensor || ""} .configValue=${"entities.topology_sensor"} @input=${this._valueChanged} />
+            <label for="topology-sensor">${localize("editor.topology_sensor", "", "", lang)}</label>
+            <input id="topology-sensor" type="text" .value=${this._config.entities?.topology_sensor || ""} .configValue=${"entities.topology_sensor"} @input=${this._valueChanged} />
           </div>
 
           <div class="form-row">
-            <label>${localize("editor.cluster_health", "", "", lang)}</label>
-            <input type="text" .value=${this._config.entities?.cluster_health || ""} .configValue=${"entities.cluster_health"} @input=${this._valueChanged} />
+            <label for="cluster-health">${localize("editor.cluster_health", "", "", lang)}</label>
+            <input id="cluster-health" type="text" .value=${this._config.entities?.cluster_health || ""} .configValue=${"entities.cluster_health"} @input=${this._valueChanged} />
           </div>
 
           <div class="form-row">
-            <label>${localize("editor.disk_overview", "", "", lang)}</label>
-            <input type="text" .value=${this._config.entities?.disk_overview || ""} .configValue=${"entities.disk_overview"} @input=${this._valueChanged} />
+            <label for="disk-overview">${localize("editor.disk_overview", "", "", lang)}</label>
+            <input id="disk-overview" type="text" .value=${this._config.entities?.disk_overview || ""} .configValue=${"entities.disk_overview"} @input=${this._valueChanged} />
           </div>
 
           <div class="form-row">
-            <label>${localize("editor.performance_iops", "", "", lang)}</label>
-            <input type="text" .value=${this._config.entities?.performance_iops || ""} .configValue=${"entities.performance_iops"} @input=${this._valueChanged} />
+            <label for="performance-iops">${localize("editor.performance_iops", "", "", lang)}</label>
+            <input id="performance-iops" type="text" .value=${this._config.entities?.performance_iops || ""} .configValue=${"entities.performance_iops"} @input=${this._valueChanged} />
           </div>
 
           <div class="form-row">
-            <label>${localize("editor.performance_latency", "", "", lang)}</label>
-            <input type="text" .value=${this._config.entities?.performance_latency || ""} .configValue=${"entities.performance_latency"} @input=${this._valueChanged} />
+            <label for="performance-latency">${localize("editor.performance_latency", "", "", lang)}</label>
+            <input id="performance-latency" type="text" .value=${this._config.entities?.performance_latency || ""} .configValue=${"entities.performance_latency"} @input=${this._valueChanged} />
           </div>
 
           <div class="form-row">
-            <label>${localize("editor.performance_throughput", "", "", lang)}</label>
-            <input type="text" .value=${this._config.entities?.performance_throughput || ""} .configValue=${"entities.performance_throughput"} @input=${this._valueChanged} />
+            <label for="performance-throughput">${localize("editor.performance_throughput", "", "", lang)}</label>
+            <input id="performance-throughput" type="text" .value=${this._config.entities?.performance_throughput || ""} .configValue=${"entities.performance_throughput"} @input=${this._valueChanged} />
           </div>
         </div>
 
@@ -246,27 +246,31 @@ export class NetAppOntapCardEditor extends LitElement {
           <div class="section-title">🗄️ ${localize("editor.hardware", "", "", lang)}</div>
 
           <div class="form-row">
-            <label>${localize("editor.rack_units", "", "", lang)}</label>
+            <label for="rack-units">${localize("editor.rack_units", "", "", lang)}</label>
             <input
+              id="rack-units"
               type="number"
               min="4"
               max="60"
               step="1"
               .value=${this._config.rack_units === undefined ? "" : String(this._config.rack_units)}
+              aria-describedby="rack-units-hint"
               @change=${(ev: Event) => this._optionalChanged("rack_units", (ev.target as HTMLInputElement).value, true)}
             />
-            <span class="form-hint">${localize("editor.rack_units_hint", "", "", lang)}</span>
+            <span class="form-hint" id="rack-units-hint">${localize("editor.rack_units_hint", "", "", lang)}</span>
           </div>
 
           <div class="form-row">
-            <label>${localize("editor.internal_shelf", "", "", lang)}</label>
+            <label for="internal-shelf">${localize("editor.internal_shelf", "", "", lang)}</label>
             <input
+              id="internal-shelf"
               type="text"
               .value=${this._config.internal_shelf || ""}
               placeholder="1.0"
+              aria-describedby="internal-shelf-hint"
               @change=${(ev: Event) => this._optionalChanged("internal_shelf", (ev.target as HTMLInputElement).value, false)}
             />
-            <span class="form-hint">${localize("editor.internal_shelf_hint", "", "", lang)}</span>
+            <span class="form-hint" id="internal-shelf-hint">${localize("editor.internal_shelf_hint", "", "", lang)}</span>
           </div>
 
           <span class="form-hint">${localize("editor.yaml_hint", "", "", lang)}</span>
