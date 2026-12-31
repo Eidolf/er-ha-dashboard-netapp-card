@@ -17,12 +17,14 @@ const config = (): NetAppOntapCardConfig => ({ type: "custom:netapp-ontap-card" 
 
 describe("scene rebuild signature", () => {
   it("changes when disk mapping becomes known for an otherwise empty shelf", () => {
+    const shelf = { id: "1.1", model: "Unregistered Shelf", state: "unknown" as const };
     const unknown = buildInventory(makeDiscovery({
       nodes: [makeNode("a", "FAS2554")],
+      shelves: [shelf],
     }), config());
     const known = buildInventory(makeDiscovery({
       nodes: [makeNode("a", "FAS2554")],
-      shelves: [{ id: "1.1", model: "DS4246", state: "unknown", disk_count: 0 }],
+      shelves: [{ ...shelf, disk_count: 0 }],
     }), config());
     const scene = (inventory: typeof unknown) => ({
       inventory,
@@ -32,6 +34,10 @@ describe("scene rebuild signature", () => {
       texts: undefined,
     });
 
+    const shelfMapping = (inventory: typeof unknown) =>
+      inventory.enclosures.find((enclosure) => enclosure.id === "shelf:1.1")?.diskMappingKnown;
+    expect(shelfMapping(unknown)).toBe(false);
+    expect(shelfMapping(known)).toBe(true);
     expect(sceneSignature(scene(unknown))).not.toBe(sceneSignature(scene(known)));
   });
 });

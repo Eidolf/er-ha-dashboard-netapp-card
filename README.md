@@ -114,6 +114,23 @@ entities:
   performance_throughput: sensor.ontap_throughput
 ```
 
+For a **known legacy NetApp integration volume throughput sensor** that reports
+`MB/s` after dividing by 1024², opt in explicitly:
+
+```yaml
+type: custom:netapp-ontap-card
+entities:
+  performance_throughput: sensor.netapp_volume_example_throughput
+legacy_volume_throughput_mb_s_is_mib_s: true
+```
+
+The card cannot reliably identify that legacy sensor from its state or name.
+This option affects only the mapped throughput sensor when its reported unit is
+`MB/s`; other units and automatically discovered sensors are unchanged.
+Reported topology metrics still take precedence over the mapped sensor. The
+legacy integration rounds its sensor value, so the original precision cannot be
+recovered.
+
 ---
 
 ## 🛠️ Configuration Options
@@ -126,6 +143,7 @@ entities:
 | `cluster_name` | string | *optional* | Filter for multi-cluster environments |
 | `entity_prefix` | string | *optional* | Filter entity IDs starting with this prefix |
 | `auto_discovery` | boolean | `true` | Automatically map integration entities |
+| `legacy_volume_throughput_mb_s_is_mib_s` | boolean | `false` | Interpret `MB/s` as MiB/s only for the explicitly mapped legacy volume throughput sensor |
 | `show_performance`| boolean | `true` | Show IOPS, Latency, and Throughput KPIs |
 | `show_topology` | boolean | `true` | Toggle expandable logical storage hierarchy tree |
 | `show_network` | boolean | `true` | Display reported network ports |

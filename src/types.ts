@@ -30,6 +30,8 @@ export interface NetAppOntapCardConfig extends LovelaceCardConfig {
   cluster_name?: string;
   entity_prefix?: string;
   auto_discovery?: boolean;
+  /** Interpret an explicitly mapped legacy volume throughput sensor's MB/s as MiB/s. */
+  legacy_volume_throughput_mb_s_is_mib_s?: boolean;
   
   // Layer visibility toggles
   show_header?: boolean;

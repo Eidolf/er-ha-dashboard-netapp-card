@@ -55,7 +55,7 @@ function sensorThroughputToBps(value: number, unit: unknown): number | null {
   const bytes = normalized?.match(/^([kKMGT]?)(i?)B(?:\/s|ps)$/);
   if (bytes) {
     const power = { "": 0, k: 1, m: 2, g: 3, t: 4 }[bytes[1].toLowerCase() as "" | "k" | "m" | "g" | "t"];
-    return value * 1024 ** power;
+    return value * (bytes[2] ? 1024 : 1000) ** power;
   }
   const bits = normalized.match(/^([kKMGT]?)(?:b|bit)(?:\/s|ps)$/);
   if (bits) {
@@ -642,7 +642,15 @@ export class DiscoveryService {
       const attributes = asRecord(entity.attributes);
       return sensorThroughputToBps(value, attributes.unit_of_measurement ?? attributes.native_unit_of_measurement);
     };
-    const totalThroughput = metric(config.entities?.performance_throughput, ["total_throughput", "throughput"], [topology.total_throughput_bps, topology.throughput_bps, asRecord(clusterMetric.throughput).total], ["read", "write", "nfs", "smb", "san", "snapmirror"], throughputNormalizer);
+    const mappedThroughputNormalizer = (value: number, entity: HomeAssistantEntityState): number | null => {
+      const attributes = asRecord(entity.attributes);
+      const unit = attributes.unit_of_measurement ?? attributes.native_unit_of_measurement;
+      if (config.legacy_volume_throughput_mb_s_is_mib_s === true &&
+          config.entities?.performance_throughput === entity.entity_id &&
+          asString(unit) === "MB/s") return value * 1024 ** 2;
+      return throughputNormalizer(value, entity);
+    };
+    const totalThroughput = metric(config.entities?.performance_throughput, ["total_throughput", "throughput"], [topology.total_throughput_bps, topology.throughput_bps, asRecord(clusterMetric.throughput).total], ["read", "write", "nfs", "smb", "san", "snapmirror"], mappedThroughputNormalizer);
     const readThroughput = metric(undefined, ["read_throughput"], [topology.read_throughput_bps, asRecord(clusterMetric.throughput).read], [], throughputNormalizer);
     const writeThroughput = metric(undefined, ["write_throughput"], [topology.write_throughput_bps, asRecord(clusterMetric.throughput).write], [], throughputNormalizer);
 

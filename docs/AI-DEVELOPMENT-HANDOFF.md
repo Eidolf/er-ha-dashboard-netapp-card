@@ -8,8 +8,10 @@ Read this file before changing the project. Keep it concise and factual and upda
 - **Status:** the rack and shelf-evidence refinements are implemented and validated locally, not in a live HA installation.
 - Review follow-up updates the 3D camera preset in an existing scene, restores the narrow-card viewport height, and labels selectable 2D bays with localized occupancy.
 - Discovery honors explicit health and disk mappings, normalizes legacy usage names, limits automatic performance candidates by scope, and converts reported throughput sensor units to bytes/s.
+- Throughput units distinguish decimal bytes, binary bytes and decimal bits. The integration at `64a7974` labels volume throughput `MB/s` while dividing by 1024²; runtime state does not unambiguously identify that sensor. An explicit compatibility option applies binary scaling only to the mapped sensor; otherwise reported units are used.
 - When no topology entity is available, discovery prefers controller-bearing inventory over disk-only inventory.
 - Review follow-up preserves distinct shelf UIDs and ambiguous internal candidates, checks out-of-range occupancy, bounds configured rack positions, and improves 2D focus, editor labels, theme colors and 3D pointer handling.
+- Shelf model guidance uses reported shelf numbers independently of unique grouping keys; duplicate identifiers remain unresolved.
 
 ## 1. Data source (verified against `Eidolf/er-ha-integration-netapp` @ `64a7974`)
 
@@ -112,8 +114,9 @@ hass.states ─► services/discovery.ts ─► hardware/inventory.ts ─► har
 ## 5. Test results (latest run)
 
 - `npx tsc --noEmit -p .`: clean.
-- `npm test`: 6 files, **66 tests passed**.
+- `npm test`: 6 files, **71 tests passed**.
 - `npm run build`: rebuilt the tracked HACS bundle (~829 kB, gzip ~194 kB).
+- Latest review follow-up browser validation checked the ambiguous-shelf fixture in the 2D rack and a rendered 3D viewport.
 - Review follow-up browser validation checked 2D keyboard focus and Escape, light-theme metric contrast, and a rendered 3D viewport.
 - Review follow-up browser validation checked German 2D drawer bay names, 3D rendering, the 380 px narrow viewport, and camera preset changes without resetting on telemetry updates.
 - Earlier rendered-output validation used a temporary harness outside the repo:

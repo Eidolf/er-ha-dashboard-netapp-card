@@ -175,15 +175,21 @@ function shelfNumber(shelfId: string): string {
 
 interface ShelfGroup {
   id: string;
+  reportedShelfNumber?: string;
+  reportedIdentifiers: Set<string>;
   disks: NetAppDisk[];
   record?: NetAppShelf;
   internal?: boolean;
 }
 
+function shelfGroupNumber(shelf: ShelfGroup): string {
+  return shelf.reportedShelfNumber ?? shelfNumber(shelf.id);
+}
+
 function groupShelves(disks: NetAppDisk[], shelves: NetAppShelf[]): ShelfGroup[] {
   const groups = new Map<string, ShelfGroup>();
   const group = (id: string): ShelfGroup => {
-    if (!groups.has(id)) groups.set(id, { id, disks: [] });
+    if (!groups.has(id)) groups.set(id, { id, reportedIdentifiers: new Set(), disks: [] });
     return groups.get(id)!;
   };
   const uidGroups = new Map<string, ShelfGroup>();
@@ -196,8 +202,9 @@ function groupShelves(disks: NetAppDisk[], shelves: NetAppShelf[]): ShelfGroup[]
   const diskGroups = [...groups.values()];
   shelves.forEach((record) => {
     const name = record.name?.includes(".") ? record.name : record.id;
+    const reportedShelfNumber = shelfNumber(name);
     const uidMatch = record.uid && diskGroups.find((item) => item.disks.some((disk) => disk.location?.shelf_uid === record.uid));
-    const candidates = name.includes(".") ? [] : diskGroups.filter((item) => shelfNumber(item.id) === name);
+    const candidates = name.includes(".") ? [] : diskGroups.filter((item) => shelfGroupNumber(item) === name);
     let match: ShelfGroup | undefined;
     if (record.uid) match = uidGroups.get(record.uid);
     if (uidMatch && reusableMatch(uidMatch, record)) match = uidMatch;
@@ -224,6 +231,9 @@ function groupShelves(disks: NetAppDisk[], shelves: NetAppShelf[]): ShelfGroup[]
       }
     }
     if (record.uid) uidGroups.set(record.uid, match);
+    match.reportedShelfNumber = reportedShelfNumber;
+    match.reportedIdentifiers.add(record.id);
+    if (record.name) match.reportedIdentifiers.add(record.name);
     match.record = record;
     match.internal = record.internal ?? embeddedShelfModule(record.module_type);
   });
@@ -327,14 +337,16 @@ export function buildInventory(discovery: NetAppClusterDiscovery, config: NetApp
     let matches = candidates.filter((shelf) => shelf.internal === true);
     let code: EvidenceCode = "internal-shelf-reported";
     if (!matches.length && configuredInternal.length) {
-      matches = candidates.filter((shelf) => configuredInternal.includes(shelf.id));
+      matches = candidates.filter((shelf) =>
+        configuredInternal.some((identifier) => shelf.id === identifier || shelf.reportedIdentifiers.has(identifier)),
+      );
       code = "internal-shelf-configured";
       if (!matches.length && spec?.internalShelfNumber !== undefined) {
-        matches = candidates.filter((shelf) => shelfNumber(shelf.id) === spec.internalShelfNumber);
+        matches = candidates.filter((shelf) => shelfGroupNumber(shelf) === spec.internalShelfNumber);
         code = "internal-shelf-documented";
       }
     } else if (!matches.length && spec?.internalShelfNumber !== undefined) {
-      matches = candidates.filter((shelf) => shelfNumber(shelf.id) === spec.internalShelfNumber);
+      matches = candidates.filter((shelf) => shelfGroupNumber(shelf) === spec.internalShelfNumber);
       code = "internal-shelf-documented";
     }
     if (matches.length > 1) {

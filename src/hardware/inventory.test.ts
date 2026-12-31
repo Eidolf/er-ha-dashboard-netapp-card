@@ -116,6 +116,41 @@ describe("buildInventory", () => {
     expect(shelves).toHaveLength(2);
   });
 
+  it("keeps qualified shelves with distinct UIDs unresolved when their collision-safe IDs differ", () => {
+    const inventory = buildInventory(makeDiscovery({
+      nodes: [makeNode("a", "FAS2554")],
+      shelves: [
+        { id: "0", name: "1.0", uid: "uid-a", model: "DS4246", state: "healthy" },
+        { id: "0", name: "1.0", uid: "uid-b", model: "DS4246", state: "healthy" },
+      ],
+    }), config());
+
+    expect(inventory.enclosures.map((enclosure) => enclosure.id)).toEqual(["controller:a"]);
+    expect(inventory.enclosures[0].shelfIds).toEqual([]);
+    expect(inventory.unassignedInternalShelves).toEqual(["1.0", "1.0:uid-b"]);
+  });
+
+  it("keeps duplicate unnamed reported shelf IDs ambiguous for model guidance and configuration", () => {
+    const discovery = makeDiscovery({
+      nodes: [makeNode("a", "FAS2554")],
+      shelves: [
+        { id: "0", uid: "uid-a", model: "DS4246", state: "healthy" },
+        { id: "0", uid: "uid-b", model: "DS4246", state: "healthy" },
+      ],
+    });
+
+    for (const options of [config(), config({ internal_shelf: "0" })]) {
+      const inventory = buildInventory(discovery, options);
+      expect(inventory.enclosures.map((enclosure) => enclosure.id)).toEqual(["controller:a"]);
+      expect(inventory.enclosures[0].shelfIds).toEqual([]);
+      expect(inventory.unassignedInternalShelves).toEqual(["0", "0:uid-b"]);
+    }
+
+    const explicitlySelected = buildInventory(discovery, config({ internal_shelf: "0:uid-b" }));
+    expect(explicitlySelected.enclosures.map((enclosure) => enclosure.id)).toEqual(["controller:a", "shelf:0"]);
+    expect(explicitlySelected.enclosures[0].shelfIds).toEqual(["0:uid-b"]);
+  });
+
   it("does not complete bay occupancy when a reported occupied bay is outside the modeled range", () => {
     const inventory = buildInventory(makeDiscovery({
       nodes: [makeNode("a", "FAS2554")],

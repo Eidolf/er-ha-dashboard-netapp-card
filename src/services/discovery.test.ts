@@ -310,7 +310,7 @@ describe("DiscoveryService", () => {
       },
     });
 
-    expect(result?.total_throughput_bps).toBe(1048576);
+    expect(result?.total_throughput_bps).toBe(1000000);
   });
 
   it("distinguishes bits from bytes in sensor throughput units", () => {
@@ -321,10 +321,91 @@ describe("DiscoveryService", () => {
     const discoverRate = (unit: string) => DiscoveryService.discover(hass({
       "sensor.rate": { entity_id: "sensor.rate", state: "1", attributes: { unit_of_measurement: unit } },
     }), config)?.total_throughput_bps;
-    expect(discoverRate("MBps")).toBe(1048576);
+    expect(discoverRate("B/s")).toBe(1);
+    expect(discoverRate("kB/s")).toBe(1000);
+    expect(discoverRate("MBps")).toBe(1000000);
+    expect(discoverRate("GB/s")).toBe(1000000000);
+    expect(discoverRate("TB/s")).toBe(1000000000000);
+    expect(discoverRate("KiB/s")).toBe(1024);
+    expect(discoverRate("MiB/s")).toBe(1048576);
+    expect(discoverRate("GiBps")).toBe(1073741824);
+    expect(discoverRate("TiB/s")).toBe(1099511627776);
     expect(discoverRate("Mbps")).toBe(125000);
     expect(discoverRate("Mbit/s")).toBe(125000);
+    expect(discoverRate("Gbit/s")).toBe(125000000);
+    expect(discoverRate("Mib/s")).toBeNull();
     expect(discoverRate("MBPS")).toBeNull();
+  });
+
+  it("uses the reported unit even for explicitly mapped volume-named sensors", () => {
+    const result = DiscoveryService.discover(hass({
+      "sensor.netapp_volume_vol1_throughput": {
+        entity_id: "sensor.netapp_volume_vol1_throughput",
+        state: "1",
+        attributes: { friendly_name: "NetApp Volume vol1 Throughput", unit_of_measurement: "MB/s" },
+      },
+    }), {
+      type: "custom:netapp-ontap-card",
+      entities: { performance_throughput: "sensor.netapp_volume_vol1_throughput" },
+    });
+    expect(result?.total_throughput_bps).toBe(1000000);
+  });
+
+  it("applies the legacy opt-in only to the explicitly mapped MB/s sensor", () => {
+    const config: NetAppOntapCardConfig = {
+      type: "custom:netapp-ontap-card",
+      legacy_volume_throughput_mb_s_is_mib_s: true,
+      entities: { performance_throughput: "sensor.rate" },
+    };
+    const rate = (unit: string, setting = true) => DiscoveryService.discover(hass({
+      "sensor.rate": { entity_id: "sensor.rate", state: "2", attributes: { unit_of_measurement: unit } },
+    }), { ...config, legacy_volume_throughput_mb_s_is_mib_s: setting })?.total_throughput_bps;
+
+    expect(rate("MB/s")).toBe(2097152);
+    expect(rate("MB/s", false)).toBe(2000000);
+    expect(rate("MBps")).toBe(2000000);
+    expect(rate("GB/s")).toBe(2000000000);
+    expect(rate("MiB/s")).toBe(2097152);
+    expect(rate("Mbps")).toBe(250000);
+    expect(rate("unknown")).toBeNull();
+
+    const nativeUnit = DiscoveryService.discover(hass({
+      "sensor.rate": { entity_id: "sensor.rate", state: "1", attributes: { native_unit_of_measurement: "MB/s" } },
+    }), config);
+    expect(nativeUnit?.total_throughput_bps).toBe(1048576);
+  });
+
+  it("does not apply the legacy opt-in to auto-discovered or topology throughput", () => {
+    const config: NetAppOntapCardConfig = {
+      type: "custom:netapp-ontap-card",
+      legacy_volume_throughput_mb_s_is_mib_s: true,
+    };
+    const autoSensor = {
+      entity_id: "sensor.cluster_throughput", state: "1", attributes: { unit_of_measurement: "MB/s" },
+    };
+    const readSensor = {
+      entity_id: "sensor.cluster_read_throughput", state: "1", attributes: { unit_of_measurement: "MB/s" },
+    };
+    const auto = DiscoveryService.discover(hass({
+      [autoSensor.entity_id]: autoSensor,
+      [readSensor.entity_id]: readSensor,
+    }), config);
+    expect(auto?.total_throughput_bps).toBe(1000000);
+    expect(auto?.read_throughput_bps).toBe(1000000);
+
+    const mappedRead = DiscoveryService.discover(hass({
+      [readSensor.entity_id]: readSensor,
+    }), { ...config, entities: { performance_throughput: readSensor.entity_id } });
+    expect(mappedRead?.total_throughput_bps).toBe(1048576);
+    expect(mappedRead?.read_throughput_bps).toBe(1000000);
+
+    const topology = DiscoveryService.discover(hass({
+      "sensor.topology": {
+        entity_id: "sensor.topology", state: "online", attributes: { total_throughput_bps: 42 },
+      },
+      [autoSensor.entity_id]: autoSensor,
+    }), { ...config, entities: { topology_sensor: "sensor.topology", performance_throughput: autoSensor.entity_id } });
+    expect(topology?.total_throughput_bps).toBe(42);
   });
 });
 
