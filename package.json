@@ -1,14 +1,15 @@
 {
   "name": "er-ha-netapp-ontap-card",
   "version": "1.0.0",
-  "description": "Home Assistant Lovelace custom card for NetApp ONTAP storage appliances with 2D SVG and 3D WebGL Digital Twin visualization.",
+  "description": "Home Assistant Lovelace card for NetApp ONTAP with an interactive 3D server rack and 2D SVG hardware views built from reported inventory.",
   "main": "dist/netapp-ontap-card.js",
   "module": "dist/netapp-ontap-card.js",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "vitest run"
   },
   "keywords": [
     "home-assistant",
@@ -32,6 +33,7 @@
   "devDependencies": {
     "@types/three": "^0.170.0",
     "typescript": "^5.6.3",
-    "vite": "^5.4.11"
+    "vite": "^6.4.6",
+    "vitest": "^5.1.2"
   }
 }

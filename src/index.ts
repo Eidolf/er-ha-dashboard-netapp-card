@@ -20,7 +20,7 @@ windowWithCards.customCards = windowWithCards.customCards || [];
 windowWithCards.customCards.push({
   type: "netapp-ontap-card",
   name: "NetApp ONTAP Card",
-  description: "Enterprise storage monitoring card for NetApp ONTAP appliances with 2D SVG & 3D WebGL Digital Twin visualization.",
+  description: "NetApp ONTAP monitoring with an interactive 3D server rack and matching 2D hardware views.",
   preview: true,
 });
 

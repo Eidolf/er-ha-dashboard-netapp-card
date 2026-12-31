@@ -3,24 +3,27 @@
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hacs/default)
 [![GitHub release](https://img.shields.io/github/v/release/Eidolf/er-ha-dashboard-netapp-card)](https://github.com/Eidolf/er-ha-dashboard-netapp-card/releases)
 
-A commercial-grade Home Assistant Lovelace custom card visualizing **NetApp ONTAP** storage appliances as an interactive **2D Rack Layout** and a **3D WebGL Digital Twin** with live particle telemetry streams (inspired by the Helios architecture).
+A Home Assistant Lovelace custom card for monitoring **NetApp ONTAP** clusters. It renders the detected storage hardware as an interactive 3D server rack (three.js) and as matching 2D SVG elevations.
 
 ---
 
 ## 🌟 Key Features
 
-- 🧊 **3D WebGL Digital Twin**: Fully rendered 3D NetApp appliance & rack built with Three.js (interactive orbit, pan, zoom, and hardware LED indicators).
-- 📐 **2D SVG Appliance View**: High-fidelity, responsive SVG front-facing rack mount view with controller modules, active drive bays, and port indicators.
-- ⚡ **Live Particle Telemetry Streams**:
-  - 🔵 **Read IOPS** (Blue particle streams)
-  - 🟠 **Write IOPS** (Orange particle streams)
-  - 🟢 **NFS Traffic** (Green particle streams)
-  - 🔷 **SMB/CIFS Traffic** (Cyan particle streams)
-  - 🟣 **SnapMirror Replication** (Purple streams)
-  - *Particle velocity and density dynamically map to live storage throughput and IOPS!*
-- 🔍 **Zero Hardcoding Auto-Discovery**: Automatically queries and discovers sensors, topology hierarchies (Cluster $\to$ Nodes $\to$ Aggregates $\to$ Volumes $\to$ Disks $\to$ Ports) and health sensors provided by the `er-ha-integration-netapp` integration.
-- 🎨 **Visual GUI Editor**: Full Lovelace card editor supporting real-time configuration of layers, camera angles, themes, animation speeds, and filters.
-- 🌐 **Bilingual (EN / DE)**: Full English and German localization.
+- 🗄️ **3D server rack**: Every detected controller chassis and disk shelf is mounted as its own enclosure in a rack. You can rotate, zoom, select enclosures and inspect drive bays, controllers, IOMs and power supplies. It uses PBR materials, soft shadows and smooth camera transitions, and side panels fade out when they block the view.
+- 📐 **2D rack elevation**: SVG front/rear views built from the same hardware model, so 2D and 3D always show the same configuration.
+- 🧭 **Two levels**: *Rack overview* (all enclosures) → *Hardware detail* (front/rear face, individual disks and modules with their reported telemetry). Use the back/overview buttons or press `Escape` to return.
+- 🧩 **Model-specific hardware**: The registry is built from verified NetApp documentation and covers FAS2554, FAS2552, FAS2520, DS4246, DS4243, DS2246, DS224C, DS212C and DS460C. A FAS2554 with two DS4246 shelves appears as three enclosures. Unknown models use a clearly labelled generic fallback.
+- 📊 **Observed data only**: Health, disk states and capacity/performance metrics are shown only when the integration reports them. Missing data is shown as unknown, never as a sample value.
+- 🔍 **Entity discovery and mapping**: Reads the `netapp_ontap` topology attributes and recognized sensors. Manual entity ID overrides are available.
+- 🎨 **Visual GUI Editor** and 🌐 **English / German** localization.
+
+> **What the card can and cannot know:** ONTAP does not report rack positions, so the card uses an automatic layout and labels it as such. To show your real installation, configure `rack_positions`.
+>
+> The [NetApp integration](https://github.com/Eidolf/er-ha-integration-netapp/tree/64a79743e96e7b5f5fa6893121b3efc953e68b0d) provides disk names at `advanced`/`all` detail levels. The card uses `stack.shelf.bay` names when explicit locations are missing. At lower detail levels a controller can still be detected, but no additional shelves are created from configuration alone.
+>
+> The integration does not currently poll shelves. Configure missing models with `shelf_models`; otherwise detected shelves remain generic. A reported internal/external flag takes precedence over module type, configuration and the shelf 0 convention. A DS4246 product ID alone does not tell you whether the storage is embedded or external.
+>
+> **Unknown is not empty.** A mapped disk or explicit shelf bay report establishes occupancy. Unreported bays stay unknown unless the shelf's own disk count matches the located population. A cluster-wide count or disk list cannot prove a bay is empty. Schematic arrangements and unverified heights are identified in the detail view.
 
 ---
 
@@ -52,7 +55,7 @@ A commercial-grade Home Assistant Lovelace custom card visualizing **NetApp ONTA
 type: custom:netapp-ontap-card
 ```
 
-### Advanced 3D Digital Twin Setup
+### 3D Overview
 ```yaml
 type: custom:netapp-ontap-card
 title: Production NetApp SAN/NAS
@@ -67,23 +70,66 @@ show_network: true
 show_topology: true
 show_alerts: true
 camera_preset: isometric
-animation_speed: 1.0
-particle_density: 1.2
-particle_stream_type: mixed
-enable_glow: true
-enable_heat_overlay: true
-enable_particles: true
 ```
 
-### 2D SVG Rack-Mount Layout
+### 2D SVG Rack Elevation
 ```yaml
 type: custom:netapp-ontap-card
-title: Datacenter Rack 04 - Shelf A
+title: Datacenter Rack 04
 mode: 2d
 show_network: true
 show_health: true
 show_topology: true
 ```
+
+### Physical rack layout (FAS2554 + two DS4246 shelves)
+
+Enclosure IDs are `controller:<node names joined by +>` (sorted) and `shelf:<stack.shelf>`. They are shown in the hardware detail panel.
+
+```yaml
+type: custom:netapp-ontap-card
+rack_units: 42
+rack_positions:
+  "controller:node-01+node-02": 10   # bottom rack unit (1-based)
+  "shelf:1.1": 14
+  "shelf:1.2": 18
+shelf_models:
+  "1.1": DS4246
+  "1.2": DS4246
+internal_shelf: "1.0"   # only needed when the controller's internal shelf is not shelf ID 0
+```
+
+### Manual entity mapping
+
+Use explicit entity IDs when automatic discovery does not match your integration's naming:
+
+```yaml
+type: custom:netapp-ontap-card
+auto_discovery: false
+entities:
+  topology_sensor: sensor.ontap_topology
+  cluster_health: binary_sensor.ontap_cluster_health
+  performance_iops: sensor.ontap_iops
+  performance_latency: sensor.ontap_latency
+  performance_throughput: sensor.ontap_throughput
+```
+
+For a **known legacy NetApp integration volume throughput sensor** that reports
+`MB/s` after dividing by 1024², opt in explicitly:
+
+```yaml
+type: custom:netapp-ontap-card
+entities:
+  performance_throughput: sensor.netapp_volume_example_throughput
+legacy_volume_throughput_mb_s_is_mib_s: true
+```
+
+The card cannot reliably identify that legacy sensor from its state or name.
+This option affects only the mapped throughput sensor when its reported unit is
+`MB/s`; other units and automatically discovered sensors are unchanged.
+Reported topology metrics still take precedence over the mapped sensor. The
+legacy integration rounds its sensor value, so the original precision cannot be
+recovered.
 
 ---
 
@@ -93,19 +139,41 @@ show_topology: true
 | :--- | :--- | :--- | :--- |
 | `type` | string | **Required** | `custom:netapp-ontap-card` |
 | `title` | string | `NetApp ONTAP Cluster` | Custom card header title |
-| `mode` | string | `3d` | Rendering mode: `3d` (WebGL Digital Twin) or `2d` (SVG Rack View) |
+| `mode` | string | `3d` | Rendering mode: `3d` (WebGL rack) or `2d` (SVG rack elevation). Falls back to `2d` when WebGL is unavailable |
 | `cluster_name` | string | *optional* | Filter for multi-cluster environments |
 | `entity_prefix` | string | *optional* | Filter entity IDs starting with this prefix |
 | `auto_discovery` | boolean | `true` | Automatically map integration entities |
-| `show_performance`| boolean | `true` | Show IOPS, Latency, Throughput and Capacity KPIs |
+| `legacy_volume_throughput_mb_s_is_mib_s` | boolean | `false` | Interpret `MB/s` as MiB/s only for the explicitly mapped legacy volume throughput sensor |
+| `show_performance`| boolean | `true` | Show IOPS, Latency, and Throughput KPIs |
 | `show_topology` | boolean | `true` | Toggle expandable logical storage hierarchy tree |
-| `show_network` | boolean | `true` | Display active Ethernet & FC ports |
+| `show_network` | boolean | `true` | Display reported network ports |
 | `show_alerts` | boolean | `true` | Display EMS event notifications & hardware alarms |
-| `camera_preset` | string | `isometric` | 3D Camera preset (`isometric`, `front`, `top`) |
-| `animation_speed`| number | `1.0` | 3D particle and LED animation speed multiplier |
-| `particle_density`| number | `1.0` | Particle count multiplier |
-| `enable_particles`| boolean | `true` | Enable real-time telemetry stream particles |
-| `enable_glow` | boolean | `true` | Enable hardware status glow effects |
+| `camera_preset` | string | `isometric` | 3D overview camera direction (`isometric`, `front`, `top`) |
+| `rack_units` | number | *automatic* | Rack height in U (4–60). Default: smallest standard size that fits |
+| `rack_positions` | map | *optional* | Bottom rack unit per enclosure ID. Invalid or overlapping positions are reported and placed automatically |
+| `shelf_models` | map | *optional* | Shelf model per shelf ID (`stack.shelf`), used when the integration does not report shelf models |
+| `internal_shelf` | string | *optional* | Identify an observed internal shelf (`stack.shelf`) when its role isn't reported. Cannot override an explicitly external shelf |
+| `entities.topology_sensor` | string | *optional* | Explicit topology sensor entity ID |
+| `entities.cluster_health` | string | *optional* | Explicit cluster health entity ID |
+| `entities.disk_overview` | string | *optional* | Explicit disk count entity ID |
+| `entities.performance_iops` | string | *optional* | Explicit total IOPS sensor entity ID |
+| `entities.performance_latency` | string | *optional* | Explicit latency sensor entity ID |
+| `entities.performance_throughput` | string | *optional* | Explicit throughput sensor entity ID |
+
+`show_capacity` controls capacity display. Legacy particle, animation, glow, and theme options are accepted in existing YAML for compatibility, but are not used.
+
+---
+
+## 🧑‍💻 Development
+
+```bash
+npm install
+npx tsc --noEmit -p .   # type-check
+npm test                # vitest
+npm run build           # writes dist/netapp-ontap-card.js
+```
+
+See [docs/AI-DEVELOPMENT-HANDOFF.md](docs/AI-DEVELOPMENT-HANDOFF.md) for the architecture, verified decisions and known limitations.
 
 ---
 

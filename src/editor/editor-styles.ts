@@ -45,6 +45,7 @@ export const editorStyles = css`
   }
 
   .form-row input[type="text"],
+  .form-row input[type="number"],
   .form-row select {
     background: var(--input-fill-color, rgba(0, 0, 0, 0.2));
     border: 1px solid var(--divider-color, rgba(255, 255, 255, 0.15));
@@ -57,8 +58,14 @@ export const editorStyles = css`
   }
 
   .form-row input[type="text"]:focus,
+  .form-row input[type="number"]:focus,
   .form-row select:focus {
     border-color: var(--primary-color, #0284c7);
+  }
+
+  .form-hint {
+    font-size: 11px;
+    color: var(--secondary-text-color, #94a3b8);
   }
 
   .checkbox-grid {

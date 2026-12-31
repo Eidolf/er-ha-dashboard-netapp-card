@@ -13,13 +13,6 @@ export const DEFAULT_CONFIG = {
   show_network: true,
   show_alerts: true,
   camera_preset: "isometric" as const,
-  animation_speed: 1.0,
-  particle_density: 1.0,
-  particle_stream_type: "mixed" as const,
-  enable_glow: true,
-  enable_heat_overlay: true,
-  enable_particles: true,
-  theme_mode: "auto" as const,
 };
 
 export const TELEMETRY_COLORS = {
