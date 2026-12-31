@@ -141,6 +141,7 @@
     "port_type": "Port-Typ",
     "ports_schematic": "Portpositionen sind schematisch – ONTAP meldet keine physischen Portpositionen",
     "bay": "Schacht",
+    "bay_occupied": "Schacht belegt",
     "disk": "Festplatte",
     "drawer": "Schublade",
     "no_disk_in_bay": "Leerer Schacht",

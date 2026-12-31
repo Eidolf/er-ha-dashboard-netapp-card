@@ -23,7 +23,17 @@ const detailOptions = (face: "front" | "rear"): EnclosureSvgOptions => ({
   showNetwork: true,
   face,
   ports: [],
-  labels: { title: "Detail", notes: [], noBays: "No disk locations reported", rearUnverified: "Rear layout not verified" },
+  labels: {
+    title: "Detail",
+    notes: [],
+    noBays: "No disk locations reported",
+    rearUnverified: "Rear layout not verified",
+    bay: "Bay",
+    drawer: "Drawer",
+    occupied: "Bay occupied",
+    empty: "Empty bay",
+    unknown: "Occupancy unknown",
+  },
 });
 
 function fas2554WithShelves() {
@@ -98,6 +108,25 @@ describe("renderEnclosureSvg", () => {
     expect(svg).toContain("1.1.2 · present");
     expect(svg).toMatch(/class="bay-unknown" [^>]*data-bay="3"/);
     expect(svg.match(/class="bay-empty"/g)).toHaveLength(1);
+  });
+
+  it("names drawer bays accessibly in the detailed DS460C view", () => {
+    const discovery = makeDiscovery({
+      disks: [makeDisk("1.1.2", "a")],
+      shelves: [{ id: "1.1", model: "DS460C", state: "unknown", bays: [{ id: 0, has_disk: false }, { id: 1, has_disk: true }] }],
+    });
+    const [shelf] = buildInventory(discovery, config()).enclosures;
+    const svg = renderEnclosureSvg(shelf, detailOptions("front"));
+    expect(svg).toContain('aria-label="Drawer 1, Bay 0: Empty bay"');
+    expect(svg).toContain('aria-label="Drawer 1, Bay 1: Bay occupied"');
+    expect(svg).toContain('aria-label="Drawer 1, Bay 2: Bay occupied"');
+    expect(svg).toContain('aria-label="Drawer 1, Bay 3: Occupancy unknown"');
+  });
+
+  it("does not add bay aria-labels to the rack overview", () => {
+    const { inventory, rack } = fas2554WithShelves();
+    const svg = renderRackSvg(inventory.enclosures, rack, rackOptions);
+    expect(svg).not.toMatch(/aria-label="(?:Drawer|Bay) /);
   });
 
   it("shows unknown health instead of a healthy LED when health is not reported", () => {

@@ -227,16 +227,6 @@ export const cardStyles = css`
     container-type: inline-size;
   }
 
-  @container (max-width: 520px) {
-    .three-host {
-      height: 380px;
-    }
-
-    .mode-3d .viewport-hint {
-      display: none;
-    }
-  }
-
   .viewport-toolbar {
     display: flex;
     align-items: center;
@@ -344,6 +334,16 @@ export const cardStyles = css`
     width: 100%;
     height: 480px;
     position: relative;
+  }
+
+  @container (max-width: 520px) {
+    .three-host {
+      height: 380px;
+    }
+
+    .mode-3d .viewport-hint {
+      display: none;
+    }
   }
 
   .viewport-canvas {

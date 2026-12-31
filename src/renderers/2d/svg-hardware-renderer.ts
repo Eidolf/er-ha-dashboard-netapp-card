@@ -40,6 +40,11 @@ export interface EnclosureSvgOptions {
     notes: string[];
     noBays: string;
     rearUnverified: string;
+    bay: string;
+    drawer: string;
+    occupied: string;
+    empty: string;
+    unknown: string;
   };
 }
 
@@ -95,6 +100,7 @@ function frontFace(
   detail: boolean,
   selection: SvgSelection | null | undefined,
   noBaysText: string,
+  bayLabels?: EnclosureSvgOptions["labels"],
 ): string {
   const parts: string[] = [];
   const { ears, body } = layout;
@@ -131,7 +137,15 @@ function frontFace(
     const bay = enclosure.bays.find((candidate) => candidate.bay === bayRect.bay);
     const disk = bay?.disk;
     const selected = selection?.enclosureId === enclosure.id && selection.bay === bayRect.bay;
-    const common = `data-enclosure-id="${escapeXml(enclosure.id)}" data-bay="${bayRect.bay}"${detail ? ' tabindex="0" role="button"' : ""}`;
+    const occupancy = bay?.occupancy === "occupied"
+      ? bayLabels?.occupied ?? "Bay occupied"
+      : bay?.occupancy === "empty"
+        ? bayLabels?.empty ?? "Empty bay"
+        : bayLabels?.unknown ?? "Occupancy unknown";
+    const bayName = bayRect.drawer !== undefined
+      ? `${bayLabels?.drawer ?? "Drawer"} ${bayRect.drawer}, ${bayLabels?.bay ?? "Bay"} ${bayRect.bay}: ${occupancy}`
+      : `${bayLabels?.bay ?? "Bay"} ${bayRect.bay}: ${occupancy}`;
+    const common = `data-enclosure-id="${escapeXml(enclosure.id)}" data-bay="${bayRect.bay}"${detail ? ` aria-label="${escapeXml(bayName)}" tabindex="0" role="button"` : ""}`;
     const inset = { x: bayRect.x + 0.4, y: bayRect.y + 0.4, w: bayRect.w - 0.8, h: bayRect.h - 0.8 };
     const vertical = layout.orientation === "vertical";
     if (bay?.occupancy !== "occupied") {
@@ -320,7 +334,7 @@ export function renderEnclosureSvg(enclosure: InventoryEnclosure, options: Enclo
   const width = layout.width + margin * 2;
   const height = header + layout.height + margin * 2;
   const face = options.face === "front"
-    ? frontFace(enclosure, layout, options.showHealth, true, options.selection, options.labels.noBays)
+    ? frontFace(enclosure, layout, options.showHealth, true, options.selection, options.labels.noBays, options.labels)
     : rearFace(enclosure, options);
   const notes = options.labels.notes
     .map((note, index) => `<text x="${margin}" y="${30 + index * 11}" fill="#f59e0b" font-size="8">${escapeXml(note)}</text>`)

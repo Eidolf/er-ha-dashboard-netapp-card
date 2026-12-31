@@ -103,6 +103,212 @@ describe("DiscoveryService", () => {
     expect(result?.write_iops).toBe(36);
     expect(result?.total_iops).toBeNull();
   });
+
+  it("honors explicit cluster health and disk overview entity IDs", () => {
+    const result = DiscoveryService.discover(hass({
+      "sensor.topology": {
+        entity_id: "sensor.topology",
+        state: "online",
+        attributes: { cluster_name: "lab-cluster", disks: [] },
+      },
+      "binary_sensor.cluster_health_auto": {
+        entity_id: "binary_sensor.cluster_health_auto",
+        state: "on",
+        attributes: { friendly_name: "Cluster Health" },
+      },
+      "binary_sensor.health_override": {
+        entity_id: "binary_sensor.health_override",
+        state: "off",
+        attributes: {},
+      },
+      "sensor.disk_auto": {
+        entity_id: "sensor.disk_auto",
+        state: "99",
+        attributes: { friendly_name: "Total Physical Disks" },
+      },
+      "sensor.disk_override": {
+        entity_id: "sensor.disk_override",
+        state: "7",
+        attributes: {},
+      },
+    }), {
+      type: "custom:netapp-ontap-card",
+      entities: {
+        topology_sensor: "sensor.topology",
+        cluster_health: "binary_sensor.health_override",
+        disk_overview: "sensor.disk_override",
+      },
+    });
+
+    expect(result?.healthy).toBe(true);
+    expect(result?.health_entity_id).toBe("binary_sensor.health_override");
+    expect(result?.disk_count).toBe(7);
+  });
+
+  it("sums volume metrics as fallback rather than auto-discovering per-volume sensors", () => {
+    const result = DiscoveryService.discover(hass({
+      "sensor.lab_volume_vol1_iops": {
+        entity_id: "sensor.lab_volume_vol1_iops", state: "12", attributes: {},
+      },
+      "sensor.lab_volume_vol1_throughput": {
+        entity_id: "sensor.lab_volume_vol1_throughput", state: "2048", attributes: {},
+      },
+      "sensor.lab_volume_vol1_latency": {
+        entity_id: "sensor.lab_volume_vol1_latency", state: "8", attributes: {},
+      },
+      "sensor.lab_read_iops": {
+        entity_id: "sensor.lab_read_iops", state: "5", attributes: { volume_name: "vol-legacy" },
+      },
+      "sensor.lab_read_latency": {
+        entity_id: "sensor.lab_read_latency", state: "6", attributes: { friendly_name: "Volume vol-legacy read latency" },
+      },
+      "sensor.lab_vol1_iops": {
+        entity_id: "sensor.lab_vol1_iops", state: "12", attributes: {},
+      },
+      "sensor.lab_vol1_throughput": {
+        entity_id: "sensor.lab_vol1_throughput", state: "2048", attributes: {},
+      },
+      "sensor.lab_vol1_latency": {
+        entity_id: "sensor.lab_vol1_latency", state: "9", attributes: {},
+      },
+      "sensor.topology": {
+        entity_id: "sensor.topology",
+        state: "online",
+        attributes: {
+          cluster_name: "lab-cluster",
+          aggregates: [{ name: "aggr-a", node_name: "lab-01" }],
+          volumes: [{
+            name: "vol-legacy",
+            aggregates: [{ name: "aggr-a" }],
+            svm_name: "svm-legacy",
+            iops: 12,
+            throughput_bps: 2048,
+          }, {
+            name: "vol-18",
+            aggregate_name: "aggr-a",
+            svm_name: "svm-legacy",
+            iops: 18,
+            throughput_bps: 1024,
+          }],
+        },
+      },
+    }), { type: "custom:netapp-ontap-card" });
+
+    expect(result?.aggregates[0].name).toBe("aggr-a");
+    expect(result?.volumes[0]).toMatchObject({
+      name: "vol-legacy",
+      aggregate_name: "aggr-a",
+      svm_name: "svm-legacy",
+      iops: 12,
+      throughput_bps: 2048,
+    });
+    expect(result?.total_iops).toBe(30);
+    expect(result?.total_throughput_bps).toBe(3072);
+    expect(result?.avg_latency_ms).toBeNull();
+    expect(result?.read_iops).toBeNull();
+    expect(result?.read_latency_ms).toBeNull();
+  });
+
+  it("matches legacy aggregate and volume usage friendly names", () => {
+    const result = DiscoveryService.discover(hass({
+      "sensor.topology": {
+        entity_id: "sensor.topology",
+        state: "online",
+        attributes: {
+          cluster_name: "lab-cluster",
+          aggregates: [{ name: "aggr-a" }],
+          volumes: [{ name: "vol-legacy" }],
+        },
+      },
+      "sensor.netapp_aggregate_aggr_a_usage": {
+        entity_id: "sensor.netapp_aggregate_aggr_a_usage",
+        state: "25",
+        attributes: { friendly_name: "NetApp Aggregate aggr-a Usage" },
+      },
+      "sensor.netapp_volume_vol_legacy_usage": {
+        entity_id: "sensor.netapp_volume_vol_legacy_usage",
+        state: "40",
+        attributes: { friendly_name: "NetApp Volume vol-legacy Usage" },
+      },
+    }), { type: "custom:netapp-ontap-card" });
+
+    expect(result?.aggregates[0].used_percent).toBe(25);
+    expect(result?.volumes[0].used_percent).toBe(40);
+  });
+
+  it("prefers cluster metrics over summed per-volume metrics", () => {
+    const result = DiscoveryService.discover(hass({
+      "sensor.topology": {
+        entity_id: "sensor.topology",
+        state: "online",
+        attributes: {
+          cluster: {
+            name: "lab-cluster",
+            metric: {
+              iops: { total: 99 },
+              throughput: { total: 4096 },
+            },
+          },
+          volumes: [
+            { name: "vol-1", iops: 12, throughput_bps: 2048 },
+            { name: "vol-2", iops: 18, throughput_bps: 1024 },
+          ],
+        },
+      },
+    }), { type: "custom:netapp-ontap-card" });
+
+    expect(result?.total_iops).toBe(99);
+    expect(result?.total_throughput_bps).toBe(4096);
+  });
+
+  it("uses identified cluster sensors rather than earlier ambiguous sensors", () => {
+    const result = DiscoveryService.discover(hass({
+      "sensor.lab_vol1_iops": { entity_id: "sensor.lab_vol1_iops", state: "12", attributes: {} },
+      "sensor.lab_vol1_latency": { entity_id: "sensor.lab_vol1_latency", state: "3", attributes: {} },
+      "sensor.lab_cluster_iops": { entity_id: "sensor.lab_cluster_iops", state: "30", attributes: {} },
+      "sensor.lab_cluster_latency": { entity_id: "sensor.lab_cluster_latency", state: "7", attributes: {} },
+    }), { type: "custom:netapp-ontap-card" });
+
+    expect(result?.total_iops).toBe(30);
+    expect(result?.avg_latency_ms).toBe(7);
+  });
+
+  it("converts Home Assistant throughput sensor units to bytes per second", () => {
+    const result = DiscoveryService.discover(hass({
+      "sensor.topology": {
+        entity_id: "sensor.topology",
+        state: "online",
+        attributes: { cluster_name: "lab-cluster" },
+      },
+      "sensor.cluster_throughput": {
+        entity_id: "sensor.cluster_throughput",
+        state: "1",
+        attributes: { unit_of_measurement: "MB/s" },
+      },
+    }), {
+      type: "custom:netapp-ontap-card",
+      entities: {
+        topology_sensor: "sensor.topology",
+        performance_throughput: "sensor.cluster_throughput",
+      },
+    });
+
+    expect(result?.total_throughput_bps).toBe(1048576);
+  });
+
+  it("distinguishes bits from bytes in sensor throughput units", () => {
+    const config: NetAppOntapCardConfig = {
+      type: "custom:netapp-ontap-card",
+      entities: { performance_throughput: "sensor.rate" },
+    };
+    const discoverRate = (unit: string) => DiscoveryService.discover(hass({
+      "sensor.rate": { entity_id: "sensor.rate", state: "1", attributes: { unit_of_measurement: unit } },
+    }), config)?.total_throughput_bps;
+    expect(discoverRate("MBps")).toBe(1048576);
+    expect(discoverRate("Mbps")).toBe(125000);
+    expect(discoverRate("Mbit/s")).toBe(125000);
+    expect(discoverRate("MBPS")).toBeNull();
+  });
 });
 
 // Synthetic fixtures shaped like the netapp_ontap integration's raw ONTAP REST records.

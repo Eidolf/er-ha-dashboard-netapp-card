@@ -49,6 +49,22 @@ function optionalBoolean(value: unknown): boolean | undefined {
   return typeof value === "boolean" ? value : undefined;
 }
 
+function sensorThroughputToBps(value: number, unit: unknown): number | null {
+  const normalized = asString(unit)?.replace(/\s+/g, "");
+  if (!normalized) return value;
+  const bytes = normalized?.match(/^([kKMGT]?)(i?)B(?:\/s|ps)$/);
+  if (bytes) {
+    const power = { "": 0, k: 1, m: 2, g: 3, t: 4 }[bytes[1].toLowerCase() as "" | "k" | "m" | "g" | "t"];
+    return value * 1024 ** power;
+  }
+  const bits = normalized.match(/^([kKMGT]?)(?:b|bit)(?:\/s|ps)$/);
+  if (bits) {
+    const power = { "": 0, k: 1, m: 2, g: 3, t: 4 }[bits[1].toLowerCase() as "" | "k" | "m" | "g" | "t"];
+    return value * 1000 ** power / 8;
+  }
+  return null;
+}
+
 function stringList(value: unknown): string[] {
   return asArray(value).filter((item): item is string => typeof item === "string" && item.trim() !== "");
 }
@@ -172,6 +188,15 @@ function percentage(total: number | undefined, used: number | undefined): number
 function makeEntityName(entity: HomeAssistantEntityState, fallback: string): string {
   const attributes = asRecord(entity.attributes);
   return asString(attributes.friendly_name) || fallback;
+}
+
+function legacyUsageEntityName(entity: HomeAssistantEntityState, kind: "Aggregate" | "Volume"): string {
+  const friendly = makeEntityName(entity, kind);
+  return friendly
+    .replace(new RegExp(`^netapp\\s+${kind}\\s+`, "i"), "")
+    .replace(new RegExp(`^${kind}\\s+`, "i"), "")
+    .replace(/\s+(usage|used percent|percent|used)$/i, "")
+    .trim() || kind;
 }
 
 const DISK_NAME_LOCATION = /^(\d+)\.(\d+)\.(\d+)$/;
@@ -417,7 +442,9 @@ export class DiscoveryService {
         return terms.some((term) => id.includes(term) || friendlyName.includes(term));
       });
 
-    const clusterHealthEntity = findEntity(config.entities?.cluster_health, ["cluster_health", "cluster health"], "binary_sensor");
+    const clusterHealthEntity = config.entities?.cluster_health
+      ? hass.states[config.entities.cluster_health]
+      : findEntity(undefined, ["cluster_health", "cluster health"], "binary_sensor");
     const nodeHealthEntities = [
       ...(config.entities?.node_health || []).map((id) => hass.states[id]).filter(Boolean),
       ...entities.filter((entity) => {
@@ -490,7 +517,7 @@ export class DiscoveryService {
       return id.includes("aggregate") && (id.includes("usage") || id.includes("percent"));
     });
     aggregateUsageEntities.forEach((entity) => {
-      const name = makeEntityName(entity, "Aggregate");
+      const name = legacyUsageEntityName(entity, "Aggregate");
       const value = asNumber(entity.state);
       const existing = aggregates.find((aggregate) => aggregate.name.toLowerCase() === name.toLowerCase());
       if (existing) {
@@ -537,7 +564,7 @@ export class DiscoveryService {
       return id.includes("volume") && (id.includes("usage") || id.includes("percent"));
     });
     volumeUsageEntities.forEach((entity) => {
-      const name = makeEntityName(entity, "Volume");
+      const name = legacyUsageEntityName(entity, "Volume");
       const value = asNumber(entity.state);
       const existing = volumes.find((volume) => volume.name.toLowerCase() === name.toLowerCase());
       if (existing) {
@@ -552,11 +579,9 @@ export class DiscoveryService {
       }
     });
 
-    const diskOverview = findEntity(
-      config.entities?.disk_overview,
-      ["disk_overview", "disk_count", "total_physical_disks", "total physical disks"],
-      "sensor",
-    );
+    const diskOverview = config.entities?.disk_overview
+      ? hass.states[config.entities.disk_overview]
+      : findEntity(undefined, ["disk_overview", "disk_count", "total_physical_disks", "total physical disks"], "sensor");
     const diskOverviewAttributes = asRecord(diskOverview?.attributes);
     const topologyDisks = asArray(topology.disks);
     const diskRecords = topologyDisks.length ? topologyDisks : asArray(diskOverviewAttributes.disks);
@@ -574,6 +599,7 @@ export class DiscoveryService {
       terms: string[],
       directValues: unknown[] = [],
       excludedTerms: string[] = [],
+      normalize?: (value: number, entity: HomeAssistantEntityState) => number | null,
     ): number | null => {
       const direct = directValues.map(asNumber).find((value) => value !== null);
       if (direct !== undefined) return direct;
@@ -582,11 +608,21 @@ export class DiscoveryService {
         : entities.find((candidate) => {
             if (!autoDiscovery || !inScope(candidate) || !candidate.entity_id.startsWith("sensor.")) return false;
             const id = candidate.entity_id.toLowerCase();
-            const friendlyName = asString(asRecord(candidate.attributes).friendly_name)?.toLowerCase() || "";
+            const attributes = asRecord(candidate.attributes);
+            const friendlyName = asString(attributes.friendly_name)?.toLowerCase() || "";
+            if (/(?:^|[^a-z0-9])volumes?(?:[^a-z0-9]|$)/.test(id) ||
+                /(?:^|[^a-z0-9])volumes?(?:[^a-z0-9]|$)/.test(friendlyName) ||
+                attributes.volume_name != null || attributes.volume != null) return false;
+            const clusterMetric = /(?:^|[^a-z0-9])cluster(?:[^a-z0-9]|$)/;
+            if (!clusterMetric.test(id) && !clusterMetric.test(friendlyName) &&
+                id !== "sensor.ontap_read_iops" && id !== "sensor.ontap_write_iops") return false;
             return terms.some((term) => id.includes(term) || friendlyName.includes(term)) &&
               !excludedTerms.some((term) => id.includes(term) || friendlyName.includes(term));
           });
-      return entity ? asNumber(entity.state) : null;
+      if (!entity) return null;
+      const value = asNumber(entity.state);
+      if (value === null) return null;
+      return normalize ? normalize(value, entity) : value;
     };
 
     const clusterMetric = asRecord(clusterRecord.metric);
@@ -600,9 +636,13 @@ export class DiscoveryService {
       [topology.avg_latency_ms, topology.latency_ms, clusterLatencyUs !== null ? clusterLatencyUs / 1000 : null],
       ["read", "write"],
     );
-    const totalThroughput = metric(config.entities?.performance_throughput, ["total_throughput", "throughput"], [topology.total_throughput_bps, topology.throughput_bps, asRecord(clusterMetric.throughput).total], ["read", "write", "nfs", "smb", "san", "snapmirror"]);
-    const readThroughput = metric(undefined, ["read_throughput"], [topology.read_throughput_bps, asRecord(clusterMetric.throughput).read]);
-    const writeThroughput = metric(undefined, ["write_throughput"], [topology.write_throughput_bps, asRecord(clusterMetric.throughput).write]);
+    const throughputNormalizer = (value: number, entity: HomeAssistantEntityState): number | null => {
+      const attributes = asRecord(entity.attributes);
+      return sensorThroughputToBps(value, attributes.unit_of_measurement ?? attributes.native_unit_of_measurement);
+    };
+    const totalThroughput = metric(config.entities?.performance_throughput, ["total_throughput", "throughput"], [topology.total_throughput_bps, topology.throughput_bps, asRecord(clusterMetric.throughput).total], ["read", "write", "nfs", "smb", "san", "snapmirror"], throughputNormalizer);
+    const readThroughput = metric(undefined, ["read_throughput"], [topology.read_throughput_bps, asRecord(clusterMetric.throughput).read], [], throughputNormalizer);
+    const writeThroughput = metric(undefined, ["write_throughput"], [topology.write_throughput_bps, asRecord(clusterMetric.throughput).write], [], throughputNormalizer);
 
     const clusterName = asString(topology.cluster_name) || asString(clusterRecord.name) || asString(topology.name) || config.cluster_name;
 
@@ -686,10 +726,10 @@ export class DiscoveryService {
       total_throughput_bps: totalThroughput ?? volumeThroughput,
       read_throughput_bps: readThroughput,
       write_throughput_bps: writeThroughput,
-      nfs_throughput_bps: metric(undefined, ["nfs_throughput"], [topology.nfs_throughput_bps]),
-      smb_throughput_bps: metric(undefined, ["smb_throughput"], [topology.smb_throughput_bps]),
-      san_throughput_bps: metric(undefined, ["san_throughput"], [topology.san_throughput_bps]),
-      snapmirror_throughput_bps: metric(undefined, ["snapmirror_throughput"], [topology.snapmirror_throughput_bps]),
+      nfs_throughput_bps: metric(undefined, ["nfs_throughput"], [topology.nfs_throughput_bps], [], throughputNormalizer),
+      smb_throughput_bps: metric(undefined, ["smb_throughput"], [topology.smb_throughput_bps], [], throughputNormalizer),
+      san_throughput_bps: metric(undefined, ["san_throughput"], [topology.san_throughput_bps], [], throughputNormalizer),
+      snapmirror_throughput_bps: metric(undefined, ["snapmirror_throughput"], [topology.snapmirror_throughput_bps], [], throughputNormalizer),
       alerts: [
         ...alerts.filter((alert) => !alert.endsWith(": No active alerts detected")),
         ...stringList(topology.alerts),

@@ -130,6 +130,10 @@ export class NetAppOntapCard extends LitElement {
     }
     if (changedProperties.has("hass") || changedProperties.has("_config")) {
       this.sceneManager.update(this.sceneData());
+      const previousConfig = changedProperties.get("_config") as NetAppOntapCardConfig | undefined;
+      if (changedProperties.has("_config") && previousConfig?.camera_preset !== this._config.camera_preset) {
+        this.sceneManager.setCameraPreset(this._config.camera_preset);
+      }
     }
     if (changedProperties.has("_selection") || changedProperties.has("_face")) {
       this.sceneManager.focus(this._selection, this._face, true);
@@ -316,6 +320,11 @@ export class NetAppOntapCard extends LitElement {
           notes: this._compact ? [] : enclosureNotes(enclosure, this._face, lang),
           noBays: this.noBaysText(enclosure),
           rearUnverified: this.t("rear_unverified"),
+          bay: this.t("bay"),
+          drawer: this.t("drawer"),
+          occupied: this.t("bay_occupied"),
+          empty: this.t("no_disk_in_bay"),
+          unknown: this.t("legend_unknown_bay"),
         },
       });
     }

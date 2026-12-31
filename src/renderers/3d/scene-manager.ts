@@ -322,6 +322,12 @@ export class SceneManager {
     this.moveCamera(center.clone().add(direction.multiplyScalar(distance)), center, animate);
   }
 
+  /** Applies a camera-preset change made while the 3D scene remains mounted. */
+  public setCameraPreset(preset: CameraPreset | string | undefined): void {
+    this.options.cameraPreset = preset || "isometric";
+    if (!this.selection?.enclosureId) this.resetView(true);
+  }
+
   private fitDistance(width: number, height: number, margin: number): number {
     if (!this.camera) return 1;
     const vFov = THREE.MathUtils.degToRad(this.camera.fov);

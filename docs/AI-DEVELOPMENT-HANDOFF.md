@@ -6,6 +6,8 @@ Read this file before changing the project. Keep it concise and factual and upda
   - `package.json` and `CARD_VERSION` already read `1.0.0`; tags `v1.0.0-pre1..3` exist.
   - **Do not tag or publish 1.0.0** until the owner asks.
 - **Status:** the rack and shelf-evidence refinements are implemented and validated locally, not in a live HA installation.
+- Review follow-up updates the 3D camera preset in an existing scene, restores the narrow-card viewport height, and labels selectable 2D bays with localized occupancy.
+- Discovery honors explicit health and disk mappings, normalizes legacy usage names, limits automatic performance candidates by scope, and converts reported throughput sensor units to bytes/s.
 
 ## 1. Data source (verified against `Eidolf/er-ha-integration-netapp` @ `64a7974`)
 
@@ -108,9 +110,10 @@ hass.states ─► services/discovery.ts ─► hardware/inventory.ts ─► har
 ## 5. Test results (latest run)
 
 - `npx tsc --noEmit -p .`: clean.
-- `npm test`: 3 files, **38 tests passed** (discovery 8, inventory/layout 20, SVG renderer 10).
-- `npm run build`: rebuilt the tracked HACS bundle (~822 kB, gzip ~192 kB).
-- Rendered-output validation used a temporary harness outside the repo:
+- `npm test`: 3 files, **47 tests passed**.
+- `npm run build`: rebuilt the tracked HACS bundle (~824 kB, gzip ~193 kB).
+- Review follow-up browser validation checked German 2D drawer bay names, 3D rendering, the 380 px narrow viewport, and camera preset changes without resetting on telemetry updates.
+- Earlier rendered-output validation used a temporary harness outside the repo:
   - Stub `ha-card`, synthetic `hass`, and `playwright-core` driving headless Edge with `--use-angle=swiftshader --enable-unsafe-swiftshader`.
   - 3D: FAS2554 plus two shelves, automatic layout, orbit/zoom, front/rear, disk, controller and port picks. An explicitly external shelf 0 stayed separate. Changing only its reported disk count converted 21 unknown bays to empty and updated the selection.
   - 2D: matching rack, shelf, disk, module and port views. Verified mixed bay states, a generic controller with embedded storage, 420 px German UI, no disk list, repeated 2D↔3D switching and simulated WebGL failure.

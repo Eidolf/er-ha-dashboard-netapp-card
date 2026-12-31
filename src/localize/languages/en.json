@@ -141,6 +141,7 @@
     "port_type": "Port type",
     "ports_schematic": "Port positions are schematic – ONTAP does not report physical port locations",
     "bay": "Bay",
+    "bay_occupied": "Bay occupied",
     "disk": "Disk",
     "drawer": "Drawer",
     "no_disk_in_bay": "Empty bay",
